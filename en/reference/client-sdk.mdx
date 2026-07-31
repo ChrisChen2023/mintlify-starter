@@ -1,7 +1,7 @@
 ---
-title: "AgentOS Client SDK: Python & TypeScript Reference"
+title: "AgentOS Client SDK: Python and TypeScript Reference"
 sidebarTitle: "Client SDK"
-description: "Python and TypeScript SDKs for controlling AgentOS remotely — create tasks, stream results, manage models, and interact with the sandbox programmatically."
+description: "Python and TypeScript SDKs for AgentOS — create tasks, stream results, manage models, and interact with the sandbox programmatically from your app."
 ---
 
 The AgentOS Client SDK wraps the AgentOS REST API in idiomatic Python and TypeScript interfaces. Instead of hand-crafting HTTP requests, you work with typed objects, async iterators, and structured exceptions that map cleanly onto your application's error handling. Both SDKs are thin wrappers — everything they expose corresponds directly to an API endpoint documented in the [AgentOS REST API reference](/en/reference/agentos-rest-api).
@@ -70,13 +70,17 @@ Creates a new agent task and returns a `Task` object. The task begins running im
   If `True`, the task is created in streaming mode. Call `task.stream()` to consume output.
 </ParamField>
 
+<ParamField body="max_steps" type="int" default="20">
+  Maximum number of agentic steps before the task is forcibly stopped.
+</ParamField>
+
 #### `task.stream()`
 
-Returns an `AsyncIterator[TaskChunk]` that yields output incrementally as the agent runs. Each `TaskChunk` has a `text` field (the incremental content) and a `type` field (`"text"`, `"step_start"`, or `"step_end"`).
+Returns an `AsyncIterator[TaskChunk]` that yields output incrementally as the agent runs. Each `TaskChunk` has a `text` field (the incremental content) and a `type` field (`"text"`, `"step_start"`, or `"step_end"`). Use inside an `async for` loop.
 
 #### `task.wait()`
 
-Blocks until the task reaches a terminal state (`completed` or `failed`) and returns the final `Task` object with the `result` field populated.
+Awaits the task reaching a terminal state (`completed` or `failed`) and returns the final `Task` object with the `result` field populated. Raises `TaskFailedError` if the task failed.
 
 ---
 
@@ -107,6 +111,7 @@ Returns a `SystemStatus` object with fields: `gpu_temp_celsius`, `memory_used_gb
 ### Full Python Example
 
 ```python title="create_task_and_stream.py"
+import asyncio
 from agentcomputer import AgentClient
 from agentcomputer.exceptions import TaskFailedError, ModelNotLoadedError
 
@@ -115,22 +120,35 @@ client = AgentClient(
     api_key="your-api-key"
 )
 
-try:
-    task = client.tasks.create(
-        model="qwen2.5-7b-instruct",
-        tools=["filesystem", "github"],
-        prompt="Review the latest PR in owner/repo",
-        sandbox="code-review-sandbox",
-    )
-    for chunk in task.stream():
-        print(chunk.text, end="", flush=True)
+async def main():
+    try:
+        # Ensure the model is loaded before creating a task
+        await client.models.serve("qwen2.5-7b-instruct")
 
-except ModelNotLoadedError as e:
-    print(f"Model isn't serving yet: {e.message}")
-    print("Run: agentctl model serve qwen2.5-7b-instruct")
+        task = await client.tasks.create(
+            model="qwen2.5-7b-instruct",
+            tools=["filesystem", "github"],
+            prompt="Review the latest PR in owner/repo",
+            sandbox="code-review-sandbox",
+            max_steps=30,
+        )
 
-except TaskFailedError as e:
-    print(f"Task failed: {e.message}")
+        # Stream incremental output as the agent runs
+        async for chunk in task.stream():
+            print(chunk.text, end="", flush=True)
+
+        # Alternatively, block until completion and read the final result
+        # completed_task = await task.wait()
+        # print(completed_task.result)
+
+    except ModelNotLoadedError as e:
+        print(f"Model isn't serving yet: {e.message}")
+        print("Run: agentctl model serve qwen2.5-7b-instruct")
+
+    except TaskFailedError as e:
+        print(f"Task failed: {e.message}")
+
+asyncio.run(main())
 ```
 
 ---
@@ -162,7 +180,7 @@ const client = new AgentClient({
 
 #### `client.tasks.create(options)` → `Promise<Task>`
 
-Creates a task. Accepts `model`, `prompt`, `tools`, and `sandbox` with the same semantics as the Python SDK.
+Creates a task. Accepts `model` (required), `prompt` (required), `tools`, `sandbox`, and `max_steps` with the same semantics as the Python SDK.
 
 #### `client.tasks.stream(taskId)` → `AsyncIterable<TaskChunk>`
 
@@ -175,6 +193,14 @@ Opens a streaming connection for the given task ID and yields `TaskChunk` object
 #### `client.models.list()` → `Promise<Model[]>`
 
 Returns the list of available models and their serving status.
+
+#### `client.models.serve(modelId: string)` → `Promise<void>`
+
+Loads the specified model into GPU memory. Resolves when the model is ready to serve inference requests.
+
+#### `client.models.stop(modelId: string)` → `Promise<void>`
+
+Unloads the specified model from GPU memory, freeing VRAM for other models.
 
 ---
 
@@ -189,13 +215,18 @@ const client = new AgentClient({
 });
 
 try {
+  // Ensure the model is loaded before creating a task
+  await client.models.serve("qwen2.5-7b-instruct");
+
   const task = await client.tasks.create({
     model: "qwen2.5-7b-instruct",
     tools: ["filesystem", "github"],
     prompt: "Review the latest PR in owner/repo",
     sandbox: "code-review-sandbox",
+    max_steps: 30,
   });
 
+  // Stream incremental output as the agent runs
   for await (const chunk of client.tasks.stream(task.taskId)) {
     if (chunk.text) process.stdout.write(chunk.text);
   }

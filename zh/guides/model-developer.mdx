@@ -8,78 +8,58 @@ Agent Computer 支持从多种来源导入开源大模型，并提供灵活的�
 
 ---
 
-## 从 HuggingFace 导入模型
+## 导入模型
 
-最便捷的模型获取方式是直接从 HuggingFace Hub 拉取。`agentctl model pull` 命令封装了下载与格式验证流程：
+Agent Computer 支持从三种来源导入模型。根据您的模型文件存放位置选择对应的方式。
 
-```bash
-# 从 HuggingFace 拉取模型（自动下载到本地模型仓库）
-agentctl model pull hf://Qwen/Qwen2.5-7B-Instruct
-
-# 拉取特定量化版本（节省存储与显存）
-agentctl model pull hf://Qwen/Qwen2.5-7B-Instruct-GGUF --variant Q4_K_M
-
-# 指定本地别名，便于后续引用
-agentctl model pull hf://meta-llama/Llama-3.1-8B-Instruct --name llama3.1-8b
-```
-
-<Note>
-首次从 HuggingFace 拉取模型需要设备短暂联网。下载完成后，模型文件将存储在设备本地，后续加载无需网络连接。下载速度取决于您的网络带宽，7B 量化模型通常在 5–10 分钟内完成。
-</Note>
-
----
-
-## 从本地文件导入
-
-如果您已在其他设备上下载了模型文件，可通过 U 盘、局域网或 SCP 传输后直接导入：
-
-<Tabs>
-  <Tab title="GGUF 格式">
-    GGUF 是 llama.cpp 生态的标准量化格式，文件体积小，加载速度快，适合显存有限的场景：
+<Steps>
+  <Step title="从 HuggingFace Hub 导入">
+    直接将任意公开（或私有，需配置令牌）的 HuggingFace 仓库拉取到设备。运行时会根据仓库元数据自动检测格式与量化类型。
 
     ```bash
-    # 从本地路径导入 GGUF 文件
-    agentctl model import \
-      --file /mnt/usb/qwen2.5-7b-q4_k_m.gguf \
-      --name qwen2.5-7b-q4 \
-      --format gguf
+    agentctl model import --source hf --repo Qwen/Qwen2.5-7B-Instruct
     ```
+  </Step>
 
-    常见 GGUF 量化级别与显存需求对照：
-
-    | 量化级别 | 7B 模型显存需求 | 质量损失 |
-    |----------|----------------|----------|
-    | Q8_0 | ~8.0 GB | 极低 |
-    | Q6_K | ~6.1 GB | 低 |
-    | Q4_K_M | ~4.8 GB | 中等，推荐 |
-    | Q4_0 | ~4.0 GB | 中等 |
-    | Q3_K_M | ~3.6 GB | 较高 |
-  </Tab>
-
-  <Tab title="AWQ 格式">
-    AWQ（激活感知权重量化）在保持较高精度的同时显著降低显存占用，适合对质量要求较高的场景：
+  <Step title="导入本地 GGUF 文件">
+    如果磁盘上已有 GGUF 格式的检查点，可直接指向该文件并为模型指定本地名称。
 
     ```bash
-    # 导入 AWQ 量化模型
-    agentctl model import \
-      --file /mnt/usb/qwen2.5-7b-awq/ \
-      --name qwen2.5-7b-awq \
-      --format awq
+    agentctl model import --source file \
+      --path /path/to/model.gguf \
+      --name my-model
     ```
-  </Tab>
+  </Step>
 
-  <Tab title="HuggingFace 原始格式">
-    支持直接导入 safetensors 格式的原始模型目录：
+  <Step title="导入 AWQ 量化模型">
+    对于 HuggingFace 上的 AWQ 仓库，传入 `--quant awq` 参数，以确保运行时使用正确的推理内核路径。
 
     ```bash
-    # 导入标准 HuggingFace 模型目录
-    agentctl model import \
-      --file /mnt/usb/Qwen2.5-14B-Instruct/ \
-      --name qwen2.5-14b \
-      --format huggingface
+    agentctl model import --source hf \
+      --repo TheBloke/Mistral-7B-Instruct-v0.2-AWQ \
+      --quant awq
     ```
-  </Tab>
-</Tabs>
+  </Step>
+
+  <Step title="验证导入结果">
+    列出所有本地可用模型，确认导入已完成并查看显存需求。
+
+    ```bash
+    agentctl model list
+    ```
+
+    ```text 示例输出
+    NAME                              FORMAT       QUANT    VRAM_GB   STATUS
+    qwen2.5-7b-instruct               safetensors  bf16     14.2      ready
+    my-model                          gguf         q4_K_M   4.1       ready
+    mistral-7b-instruct-v0.2-awq      safetensors  awq      4.8       ready
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  若需导入私有 HuggingFace 仓库，请先通过 `agentctl config set hf_token <YOUR_TOKEN>` 设置令牌。令牌存储在设备密钥链中，不会传输到设备之外。
+</Tip>
 
 ---
 
@@ -112,79 +92,105 @@ agentctl model quantize \
 
 ## 显存与 KV Cache 调优
 
-合理配置显存分配策略与 KV Cache 参数，可以在不降低模型质量的前提下显著提升并发能力与响应速度。
-
-通过 `model.yaml` 配置文件精细控制服务参数：
-
-```yaml
-# model.yaml — 模型服务配置
-model: qwen2.5-7b-instruct
-
-serving:
-  # KV Cache 显存预留比例（0.0–1.0，建议 0.85–0.92）
-  kv_cache_fraction: 0.90
-
-  # 最大并发请求数（根据显存与 KV Cache 大小动态调整）
-  max_concurrent_requests: 4
-
-  # 最大上下文窗口长度（超出此长度将触发滑动窗口裁剪）
-  max_context_length: 16384
-
-  # 连续批处理配置（提升多并发吞吐）
-  continuous_batching:
-    enabled: true
-    max_batch_tokens: 8192
-
-  # GPU 层数配置（-1 表示全部层加载到 GPU）
-  gpu_layers: -1
-```
-
-应用配置并启动服务：
+上下文长度与 KV Cache 精度是在有限显存内运行模型的两个最重要调节旋钮。较长的上下文在 GPU 显存中存储更多对话内容；较低精度的 KV Cache 以微小的质量损失换取可观的显存节省。
 
 ```bash
-agentctl model serve qwen2.5-7b-instruct --config model.yaml
+agentctl model configure qwen2.5-7b-instruct \
+  --ctx-length 32768 \
+  --kv-cache-type q8_0 \
+  --gpu-layers 35
 ```
 
-<Tip>
-如果显存不足以完整加载模型，可以设置 `gpu_layers` 为具体数值（如 `28`），将部分层卸载到 CPU 内存。这会降低生成速度，但允许运行参数量更大的模型。
-</Tip>
+| `--ctx-length` | 近似显存占用（7B，bf16 权重，q8_0 KV） |
+|---|---|
+| 4 096 | ~5.5 GB |
+| 8 192 | ~6.4 GB |
+| 16 384 | ~8.1 GB |
+| 32 768 | ~11.6 GB |
+| 65 536 | ~18.8 GB |
+
+<Warning>
+若目标上下文长度导致总显存用量超出设备物理上限，推理服务器将在运行时崩溃，而非在配置阶段报错。修改参数前，请始终通过 `agentctl device info --vram` 核对可用显存。
+</Warning>
+
+`--gpu-layers` 控制卸载到 GPU 的 Transformer 层数；未能装入 GPU 的层将在 CPU 上运行，会明显降低吞吐量。建议先以 `--gpu-layers -1`（全部层加载到 GPU）为起点，仅在出现显存不足错误时再逐步减少。
+
+---
+
+## 提供推理服务
+
+模型导入（并可选完成微调）后，通过一条命令即可将其通过设备内置的 OpenAI 兼容推理 API 对外提供服务。
+
+```bash
+# 启动推理服务
+agentctl model serve qwen2.5-7b-instruct
+
+# 查看当前正在提供服务的模型
+agentctl model list --serving
+
+# 停止运行中的模型
+agentctl model serve qwen2.5-7b-instruct --stop
+```
+
+模型启动后立即可通过 `http://localhost:11434/v1` 访问，支持标准的 OpenAI `chat/completions` 与 `completions` 端点。任何 Agent 任务、MCP 工具或能够发送 OpenAI 兼容 HTTP 请求的外部客户端，无需额外配置即可直接使用。
 
 ---
 
 ## 本地 LoRA 微调
 
-Agent Computer 支持在设备上直接进行轻量级 LoRA 微调，无需将数据上传到任何外部服务。适合基于私有数据进行领域适应或风格定制：
+您可以使用 `agentctl model finetune` 命令完全在设备上运行监督式 LoRA 微调任务，无需将训练数据上传至任何远程服务器。这非常适合将基础模型适配到特定领域——代码审查、内部文档问答、特定工具调用风格——同时保持数据完全私密。
 
-```bash
-# 使用本地数据集进行 LoRA 微调
-agentctl model finetune \
-  --base-model qwen2.5-7b-instruct \
-  --dataset /workspace/training_data.jsonl \
-  --output-name qwen2.5-7b-custom \
-  --method lora \
-  --lora-rank 16 \
-  --lora-alpha 32 \
-  --epochs 3 \
-  --learning-rate 2e-4 \
-  --batch-size 4
-```
+<Steps>
+  <Step title="准备训练配置文件">
+    编写一个 YAML 配置，声明基础模型、数据集路径与格式、LoRA 超参数以及输出位置。
 
-训练数据集格式（JSONL，每行一个样本）：
+    ```yaml lora-config.yaml
+    base_model: qwen2.5-7b-instruct
+    job_name: code-review-lora
+    dataset:
+      path: /workspace/datasets/code-reviews.jsonl
+      format: alpaca
+    lora:
+      r: 16
+      alpha: 32
+      target_modules: ["q_proj", "v_proj"]
+    training:
+      epochs: 3
+      learning_rate: 2e-4
+      batch_size: 4
+    output: /workspace/models/code-review-lora
+    ```
+  </Step>
 
-```jsonl
-{"messages": [{"role": "user", "content": "用户输入示例"}, {"role": "assistant", "content": "期望输出示例"}]}
-{"messages": [{"role": "user", "content": "另一个训练样本"}, {"role": "assistant", "content": "对应的目标输出"}]}
-```
+  <Step title="启动微调任务">
+    将配置文件传入 `agentctl model finetune`。任务在后台运行，日志流式写入 `~/.agentcomputer/finetune/<job_name>/train.log`。
 
-微调完成后，加载并提供自定义模型服务：
+    ```bash
+    agentctl model finetune --config lora-config.yaml
+    ```
+  </Step>
 
-```bash
-# 加载基础模型并合并 LoRA 适配器
-agentctl model serve qwen2.5-7b-custom
+  <Step title="监控训练进度">
+    从 CLI 轮询任务状态与实时损失指标。
 
-# 也可在运行时动态加载 LoRA 适配器（无需重新加载基础模型）
-agentctl model serve qwen2.5-7b-instruct --lora /workspace/lora-adapters/custom/
-```
+    ```bash
+    agentctl model finetune status code-review-lora
+    ```
+
+    ```text 示例输出
+    Job:       code-review-lora
+    Status:    running
+    Epoch:     2 / 3
+    Step:      420 / 630
+    Loss:      0.312
+    ETA:       ~18 min
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  Alpaca 数据集格式要求 JSONL 文件，每行包含 `instruction`、`input` 和 `output` 字段。在启动任务前，执行 `agentctl dataset validate --path /workspace/datasets/code-reviews.jsonl --format alpaca` 可提前发现 schema 错误。
+</Tip>
 
 ---
 

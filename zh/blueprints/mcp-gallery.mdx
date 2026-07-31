@@ -402,6 +402,14 @@ mcp_servers:
     env:
       GITHUB_TOKEN: "ghp_your_token_here"
 
+  - name: web-search-tools
+    command: python
+    args: ["/path/to/mcp_web_search.py"]
+    transport: stdio
+    env:
+      SEARCH_API_KEY: "your_google_api_key"
+      SEARCH_ENGINE_ID: "your_search_engine_id"
+
   - name: sqlite-tools
     command: python
     args: ["/path/to/mcp_sqlite.py"]

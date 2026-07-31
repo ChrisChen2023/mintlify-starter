@@ -1,7 +1,7 @@
 ---
-title: "MCP Server Development SDK Reference"
+title: "MCP SDK Reference: Python and TypeScript Tool Servers"
 sidebarTitle: "MCP SDK"
-description: "Python and TypeScript SDK reference for building custom MCP tool servers for AgentOS — MCPServer, tool decorators, resource definitions, and transport options."
+description: "Build custom MCP tool servers for AgentOS in Python or TypeScript — covers MCPServer, tool decorators, resource definitions, and transport options."
 ---
 
 The MCP SDK lets you build custom tool servers that plug directly into AgentOS's MCP toolchain. Any tool you expose through an MCP server becomes immediately available to agents running on your Agent Computer — no API gateway, no cloud round-trip. The SDK handles protocol framing, schema generation, and transport negotiation so you can focus on writing the tool logic itself.
@@ -87,6 +87,10 @@ def latest_logs(ctx: ToolContext) -> str:
         return "".join(f.readlines()[-100:])
 ```
 
+<ParamField body="uri" type="str" required>
+  The URI that agents use to address this resource (e.g. `"file://logs/latest"`).
+</ParamField>
+
 ---
 
 ### `ToolContext`
@@ -162,6 +166,15 @@ if __name__ == "__main__":
     server.run(transport="sse")
 ```
 
+Register the server with AgentOS so agents can discover it:
+
+```bash title="Register the server"
+agentctl tool register \
+  --name file-utilities \
+  --command "python3 /opt/tools/file_tools_server.py" \
+  --transport sse
+```
+
 ---
 
 ## TypeScript SDK
@@ -189,6 +202,7 @@ const server = createServer({
 
 <ParamField body="name" type="string" required>Resource name.</ParamField>
 <ParamField body="uri" type="string" required>URI that agents use to address this resource (e.g. `"file://logs/latest"`).</ParamField>
+<ParamField body="description" type="string">Human-readable description shown in the AgentOS tool registry.</ParamField>
 <ParamField body="handler" type="function" required>Async function `(ctx) => string` that returns the resource content.</ParamField>
 
 ### `server.addTool(tool)` / `server.addResource(resource)`
@@ -204,14 +218,14 @@ Register a `ToolDefinition` or `ResourceDefinition` with the server after creati
 ### Full TypeScript Example
 
 ```typescript title="fileToolsServer.ts"
-import { createServer, defineTool, ToolError } from "@agentcomputer/mcp";
+import { createServer, defineTool, defineResource, ToolError } from "@agentcomputer/mcp";
 import { glob } from "glob";
 import fs from "fs/promises";
 
 const server = createServer({
   name: "file-utilities",
   version: "1.0.0",
-  description: "File search and diff utilities.",
+  description: "File search, diff, and workspace tree utilities.",
 });
 
 const searchTool = defineTool({
@@ -232,10 +246,57 @@ const searchTool = defineTool({
   },
 });
 
+const diffTool = defineTool({
+  name: "diff_files",
+  description: "Return a unified diff between two text files.",
+  input: {
+    type: "object",
+    properties: {
+      path_a: { type: "string", description: "Path to the first file" },
+      path_b: { type: "string", description: "Path to the second file" },
+    },
+    required: ["path_a", "path_b"],
+  },
+  handler: async (ctx, { path_a, path_b }) => {
+    const [a, b] = await Promise.all([
+      fs.readFile(path_a, "utf8"),
+      fs.readFile(path_b, "utf8"),
+    ]);
+    // Return a simple line-by-line diff summary
+    const linesA = a.split("\n");
+    const linesB = b.split("\n");
+    const added = linesB.filter((l) => !linesA.includes(l)).length;
+    const removed = linesA.filter((l) => !linesB.includes(l)).length;
+    return `+${added} lines, -${removed} lines`;
+  },
+});
+
+const workspaceTreeResource = defineResource({
+  name: "workspace_tree",
+  uri: "file://workspace/tree",
+  description: "Top-level directory listing of the current workspace.",
+  handler: async (ctx) => {
+    const entries = await fs.readdir(".");
+    return entries.sort().join("\n");
+  },
+});
+
 server.addTool(searchTool);
+server.addTool(diffTool);
+server.addResource(workspaceTreeResource);
+
 server.start({ transport: "sse" });
 ```
 
+Register the server with AgentOS after starting it:
+
+```bash title="Register the server"
+agentctl tool register \
+  --name file-utilities \
+  --command "node fileToolsServer.js" \
+  --transport sse
+```
+
 <Note>
-  Register your MCP server with AgentOS using `agentctl tool register --name file-utilities --command "node fileToolsServer.js" --transport sse` so agents can discover and call your tools.
+  Register your MCP server with AgentOS using `agentctl tool register` so agents can discover and call your tools. Use `--transport stdio` for tools that run as a subprocess, and `--transport sse` for long-running HTTP servers.
 </Note>

@@ -1,5 +1,5 @@
 ---
-title: "Sandbox Security & Permission Control in AgentOS"
+title: "AgentOS Sandbox: Dual-Layer Security and Isolation"
 sidebarTitle: "Sandbox"
 description: "Configure AgentOS's dual-layer sandbox to isolate Agent network access, filesystem mounts, and process namespaces — and intercept dangerous shell commands."
 ---
@@ -81,13 +81,28 @@ AgentOS intercepts high-risk shell commands before they execute, regardless of w
     agentctl sandbox rules list
     ```
   </Tab>
-  <Tab title="Add a Rule">
+  <Tab title="block">
     ```bash
-    # Add a custom intercept rule
+    # Kill the command and return an error to the Agent
     agentctl sandbox rules add \
       --pattern "rm -rf /" \
-      --action block \
-      --reason "Prevent recursive root deletion"
+      --action block
+    ```
+  </Tab>
+  <Tab title="audit">
+    ```bash
+    # Allow the command but write an entry to the security audit log
+    agentctl sandbox rules add \
+      --pattern "curl *" \
+      --action audit
+    ```
+  </Tab>
+  <Tab title="prompt">
+    ```bash
+    # Pause execution and surface an approval request to the operator
+    agentctl sandbox rules add \
+      --pattern "git push *" \
+      --action prompt
     ```
   </Tab>
 </Tabs>

@@ -18,18 +18,17 @@ Blueprint 是 AgentOS 的标准 Agent 工作流交付格式。它将运行一个
 
 ## Blueprint YAML 完整规范
 
-以下是一个代码审查 Agent 蓝图的完整示例，涵盖蓝图规范中所有核心字段：
+每个蓝图均遵循 `blueprint/v1` schema。以下是一个代码审查 Agent 蓝图的完整示例，涵盖蓝图规范中所有核心字段：
 
-```yaml
-# code-review-agent.blueprint.yaml
-# 代码审查 Agent 蓝图 — 演示完整字段规范
-
-blueprint:
+```yaml code-review-agent.blueprint.yaml
+# Agent Computer Blueprint v1
+apiVersion: blueprint/v1
+metadata:
   name: "code-review-agent"         # 蓝图唯一标识符（小写字母、连字符）
   version: "1.2.0"                  # 语义化版本号
   description: "自动化代码审查 Agent，支持安全漏洞扫描与风格检查"
   author: "platform-team@example.com"
-  license: "MIT"
+  tags: ["code-review", "github", "security"]
 
 model:
   # 指定运行此蓝图所需的模型
@@ -98,167 +97,112 @@ output:
   save_to: "/scratch/review-report.md"  # 报告保存路径（沙箱内）
 ```
 
-## 创建与验证蓝图
+## 创建蓝图
 
 <Steps>
-  <Step title="初始化蓝图模板">
+  <Step title="生成 YAML 脚手架">
+    生成预填充模板，无需从零开始：
     ```bash
-    # 在当前目录创建蓝图脚手架文件
-    agentctl blueprint init --name code-review-agent --template code-review
-
-    # 也可从空白模板开始
-    agentctl blueprint init --name my-agent --template blank
+    agentctl blueprint init --name my-agent
     ```
-    命令执行后将在当前目录生成 `my-agent.blueprint.yaml` 文件。
+    此命令在当前目录创建 `my-agent.blueprint.yaml`，所有必填字段均已填入合理的默认值。
   </Step>
 
-  <Step title="验证蓝图语法与依赖">
+  <Step title="验证 YAML 正确性">
+    在打包前检查 schema 错误、未知字段名和缺失的必填值：
     ```bash
-    # 校验 YAML 格式与字段规范
-    agentctl blueprint validate ./code-review-agent.blueprint.yaml
-
-    # 同时检查模型与工具依赖在本机是否满足
-    agentctl blueprint validate ./code-review-agent.blueprint.yaml --check-deps
+    agentctl blueprint validate code-review-agent.blueprint.yaml
     ```
-
-    验证通过后输出示例：
-    ```
-    ✓ Schema validation passed
-    ✓ Model qwen2.5-coder-32b (q4_k_m) — available (24 GB VRAM detected)
-    ✓ Tool filesystem@1.2.3 — installed
-    ✓ Tool code-analysis@2.3.0 — installed
-    ✓ Tool github@1.5.1 — installed
-    ✓ All variables declared
-    Blueprint is valid and ready to pack.
-    ```
+    验证通过时输出 `✓ Blueprint is valid` 并以退出码 0 结束。任何错误都会包含字段路径和易读的错误说明。
   </Step>
 
-  <Step title="打包为分发文件">
-    <CodeGroup>
-      ```bash 基础打包
-      # 打包为 .agentblueprint 格式的二进制分发文件
-      agentctl blueprint pack ./code-review-agent.blueprint.yaml \
-        --output ./dist/code-review-agent-v1.2.0.agentblueprint
-      ```
-
-      ```bash 打包并内嵌模型权重
-      # --bundle-model 将量化模型权重一并打包（文件较大，适合离线分发）
-      agentctl blueprint pack ./code-review-agent.blueprint.yaml \
-        --bundle-model \
-        --output ./dist/code-review-agent-v1.2.0-bundled.agentblueprint
-      ```
-    </CodeGroup>
+  <Step title="打包为可分发归档文件">
+    ```bash
+    agentctl blueprint pack code-review-agent.blueprint.yaml \
+      --output ./dist/code-review-agent-1.2.0.agentbp
+    ```
+    `.agentbp` 归档文件中包含您的 YAML、所有引用的本地工具脚本以及清单校验和。接收方安装时无需单独获取工具文件。
   </Step>
 </Steps>
 
 ## 加密与签名
 
-<Warning>
-  在生产环境中分发蓝图前，**强烈建议进行签名**。接收方设备在安装时会自动验证签名，防止蓝图在传输过程中被篡改或替换为恶意版本。
-</Warning>
+通过签名和加密归档文件，可保护专有系统提示词并在安装前验证作者身份。
 
 <CodeGroup>
-  ```bash 生成签名密钥对
-  # 生成 Ed25519 签名密钥对（私钥请妥善保管，勿提交至代码仓库）
-  agentctl blueprint keygen \
-    --output-dir ~/.config/agentos/keys \
-    --name my-team-signing-key
-  # 生成文件：
-  #   ~/.config/agentos/keys/my-team-signing-key.private.pem
-  #   ~/.config/agentos/keys/my-team-signing-key.public.pem
+  ```bash 签名与加密
+  agentctl blueprint pack code-review-agent.blueprint.yaml \
+    --sign --key ~/.agentcomputer/developer.key \
+    --output ./dist/code-review-agent-1.2.0.agentbp
   ```
 
-  ```bash 签名打包
-  # 打包的同时使用私钥对内容进行签名
-  agentctl blueprint pack ./code-review-agent.blueprint.yaml \
-    --sign \
-    --key ~/.config/agentos/keys/my-team-signing-key.private.pem \
-    --output ./dist/code-review-agent-v1.2.0.agentblueprint
-  ```
-
-  ```bash 验证签名（接收方）
-  # 使用发布方提供的公钥验证蓝图完整性
-  agentctl blueprint verify ./code-review-agent-v1.2.0.agentblueprint \
-    --public-key ./my-team-signing-key.public.pem
-  # 输出：✓ Signature valid — signed by my-team-signing-key
+  ```bash 安装前验证
+  agentctl blueprint verify ./dist/code-review-agent-1.2.0.agentbp
   ```
 </CodeGroup>
 
+`agentctl blueprint verify` 会执行三项检查：密码学签名与声明的作者密钥匹配、清单校验和与所有打包文件一致、蓝图 schema 版本受当前 AgentOS 版本支持。
+
+<Warning>
+  切勿在未运行 `verify` 的情况下安装来自不受信来源的蓝图。恶意蓝图可能指定宽松的沙箱配置文件或注入有害的系统提示词。如果验证失败，安装将自动中止。
+</Warning>
+
+<Tip>
+  使用 `agentctl keys generate --name developer` 一次性生成您的开发者密钥。公钥将嵌入您签名的每个归档文件中，接收方无需单独交换密钥即可完成验证。
+</Tip>
+
 ## 安装与运行
 
-<Steps>
-  <Step title="安装蓝图到本机">
-    ```bash
-    # 从本地文件安装
-    agentctl blueprint install ./dist/code-review-agent-v1.2.0.agentblueprint
+<CodeGroup>
+  ```bash 从本地文件安装
+  agentctl blueprint install ./dist/code-review-agent-1.2.0.agentbp
+  ```
 
-    # 安装时跳过签名验证（仅用于开发调试，不推荐用于生产）
-    agentctl blueprint install ./dist/code-review-agent-v1.2.0.agentblueprint \
-      --skip-verify
+  ```bash 从蓝图注册表安装
+  agentctl blueprint install agentcomputer/code-review-agent@1.2.0
+  ```
 
-    # 查看已安装的蓝图列表
-    agentctl blueprint list
-    ```
-  </Step>
+  ```bash 运行已安装的蓝图
+  agentctl blueprint run code-review-agent \
+    --var GITHUB_REPO=owner/repo \
+    --var PR_NUMBER=42
+  ```
+</CodeGroup>
 
-  <Step title="运行蓝图 Agent">
-    <CodeGroup>
-      ```bash 通过命令行传入变量
-      # 使用 --var 参数传入运行时变量（支持多次使用）
-      agentctl blueprint run code-review-agent \
-        --var GITHUB_TOKEN="ghp_xxxxxxxxxxxx" \
-        --var LANGUAGE="typescript" \
-        --var CODE="$(cat ./src/api/auth.ts)"
-      ```
+从注册表安装蓝图时，会自动下载作者的公钥并验证签名，无需单独运行 `verify`。
 
-      ```bash 从环境变量读取敏感变量
-      # secret: true 的变量优先从同名环境变量读取
-      export GITHUB_TOKEN="ghp_xxxxxxxxxxxx"
-
-      agentctl blueprint run code-review-agent \
-        --var LANGUAGE="python" \
-        --var CODE="$(cat ./app/models.py)"
-      ```
-
-      ```bash 从 JSON 文件批量传入变量
-      agentctl blueprint run code-review-agent \
-        --var-file ./review-vars.json \
-        --output ./reports/review-$(date +%Y%m%d).md
-      ```
-    </CodeGroup>
-  </Step>
-</Steps>
+<Note>
+  使用 `agentctl blueprint list` 可查看设备上已安装的所有蓝图，包括版本号、安装日期以及所请求的沙箱配置文件。
+</Note>
 
 ## 蓝图变量
 
-蓝图使用 `{{VAR_NAME}}` 语法在 YAML 的任意字符串字段中声明占位符，运行时由以下来源按优先级顺序填充：
+使用 `{{VAR_NAME}}` 占位符对蓝图进行参数化，可用于 YAML 中的任意位置——系统提示词、工具命令、允许访问的主机列表或模型参数。使用者在运行时通过 `--var` 提供具体值。
 
-1. `--var KEY=VALUE` 命令行参数（最高优先级）
-2. `--var-file` 指定的 JSON 变量文件
-3. 同名环境变量（`secret: true` 变量的推荐传入方式）
-4. `variables[].default` 字段中声明的默认值（最低优先级）
-
-<Tip>
-  将 `secret: true` 的敏感变量（如 API Token、数据库密码）通过环境变量传入，避免在命令历史或日志中留下明文凭证。
-</Tip>
-
-```yaml
-# 变量可用于蓝图中的任意字符串字段
+```yaml 蓝图中的变量用法
 prompt:
-  system: "你是 {{AGENT_ROLE}}，专注于 {{DOMAIN}} 领域的任务。"
+  system: |
+    你正在审查仓库 {{GITHUB_REPO}} 中的 #{{PR_NUMBER}} 号 Pull Request。
+    请聚焦于最后一次提交中变更的文件。
 
 tools:
-  - name: "database"
-    credentials:
-      host: "{{DB_HOST}}"
-      password: "{{DB_PASSWORD}}"   # secret: true 变量，运行时从环境变量读取
-
-sandbox:
-  network:
-    allowed_hosts:
-      - "{{API_ENDPOINT_HOST}}"     # 动态配置允许访问的域名
+  - name: code-analyzer
+    source: local
+    command: "python /tools/code_analyzer.py --repo {{GITHUB_REPO}}"
 ```
 
-<Note>
-  若运行时存在 `required: true` 的变量未被填充，AgentOS 将在任务启动前提示错误并中止执行，不会以空值或默认值静默替换。
-</Note>
+运行蓝图时传入变量值：
+
+```bash
+agentctl blueprint run code-review-agent \
+  --var GITHUB_REPO=myorg/backend \
+  --var PR_NUMBER=117
+```
+
+<Tip>
+  在蓝图的 `metadata.description` 字段或归档包内附带的 `README.md` 中为变量添加说明文档。使用 `agentctl blueprint pack --include README.md` 可将其一并打包。
+</Tip>
+
+<Warning>
+  变量值在任务启动前完成替换。避免通过 `--var` 在命令行直接传入密钥——它们会出现在 shell 历史记录中。建议在 YAML 中使用 `$ENV_VAR_NAME` 语法引用环境变量，让 AgentOS 从进程环境中自动解析。
+</Warning>

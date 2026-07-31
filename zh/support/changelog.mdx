@@ -1,7 +1,7 @@
 ---
 title: "Agent Computer 版本更新日志"
 sidebarTitle: "更新日志"
-description: "记录 Agent Computer 与 AgentOS 每次版本更新的新特性、功能改进、Bug 修复与破坏性变更。"
+description: "记录 Agent Computer 与 AgentOS 每次版本更新的新增特性、功能改进、Bug 修复与需要关注的破坏性变更说明。"
 ---
 
 本页面记录 Agent Computer 硬件平台与 AgentOS 软件系统的每次版本更新内容，包括新增特性、功能改进、Bug 修复与需要开发者注意的破坏性变更。建议在每次更新前完整阅读相关版本的发布说明。
@@ -20,7 +20,7 @@ description: "记录 Agent Computer 与 AgentOS 每次版本更新的新特性�
 
 AgentOS 现在对所有 Agent 任务的执行过程生成完整的 OpenTelemetry 追踪数据，包括每次 LLM 调用的延迟、token 消耗、工具调用链路与沙箱操作记录。可通过 Jaeger 或 Grafana Tempo 可视化查看。
 
-```bash 配置遥测导出端点
+```bash title="配置遥测导出端点"
 agentctl telemetry configure \
   --exporter otlp \
   --endpoint http://localhost:4317

@@ -1,5 +1,5 @@
 ---
-title: "AgentOS REST API: System, Tasks & Sandbox Control"
+title: "AgentOS REST API: Tasks, Models, Sandbox, and System"
 sidebarTitle: "AgentOS API"
 description: "Complete REST API reference for AgentOS — manage agents, tasks, models, sandbox sessions, and system resources over HTTP on your Agent Computer."
 ---
@@ -89,6 +89,29 @@ curl -X POST http://agentcomputer.local:8080/v1/tasks \
 
 ---
 
+### List Tasks
+
+```http
+GET /v1/tasks
+```
+
+Returns a paginated list of tasks ordered by creation time, most recent first.
+
+<ParamField query="limit" type="integer" default="20">
+  Maximum number of tasks to return (1–100).
+</ParamField>
+
+<ParamField query="status" type="string">
+  Filter by task status: `pending`, `running`, `completed`, or `failed`.
+</ParamField>
+
+```bash title="curl"
+curl "http://agentcomputer.local:8080/v1/tasks?limit=10&status=completed" \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
+---
+
 ### Get Task Status
 
 ```http
@@ -127,6 +150,11 @@ Poll this endpoint to check the current state of a task. Once `status` is `"comp
   ISO 8601 timestamp of task completion or failure. `null` while the task is still running.
 </ResponseField>
 
+```bash title="curl"
+curl http://agentcomputer.local:8080/v1/tasks/tsk_01j9xABC \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ---
 
 ### Stream Task Output
@@ -156,7 +184,7 @@ Opens a [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Se
 </ResponseField>
 
 ```bash title="curl SSE stream"
-curl -N http://agentcomputer.local:8080/v1/tasks/tsk_01j9x/stream \
+curl -N http://agentcomputer.local:8080/v1/tasks/tsk_01j9xABC/stream \
   -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
 
 # data: {"type":"step_start","step_id":"step_1"}
@@ -179,6 +207,11 @@ Immediately stops a `pending` or `running` task. Returns `204 No Content` on suc
   The task ID to cancel.
 </ParamField>
 
+```bash title="curl"
+curl -X DELETE http://agentcomputer.local:8080/v1/tasks/tsk_01j9xABC \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ---
 
 ## Models
@@ -191,6 +224,11 @@ GET /v1/models
 
 Returns all models imported on the device, along with their current serving status.
 
+```bash title="curl"
+curl http://agentcomputer.local:8080/v1/models \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ### Start Serving a Model
 
 ```http
@@ -199,6 +237,11 @@ POST /v1/models/{model_id}/serve
 
 Loads the specified model into GPU memory and makes it available for inference. This may take 10–60 seconds depending on model size.
 
+```bash title="curl"
+curl -X POST http://agentcomputer.local:8080/v1/models/qwen2.5-7b-instruct/serve \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ### Stop Serving a Model
 
 ```http
@@ -206,6 +249,11 @@ DELETE /v1/models/{model_id}/serve
 ```
 
 Unloads the model from GPU memory. In-flight tasks using this model will be allowed to complete before the model is unloaded.
+
+```bash title="curl"
+curl -X DELETE http://agentcomputer.local:8080/v1/models/qwen2.5-7b-instruct/serve \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
 
 ---
 
@@ -219,6 +267,11 @@ GET /v1/sandbox
 
 Returns all configured sandbox profiles, including the built-in `default` profile.
 
+```bash title="curl"
+curl http://agentcomputer.local:8080/v1/sandbox \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ### Create a Sandbox Profile
 
 ```http
@@ -227,6 +280,17 @@ POST /v1/sandbox
 
 Creates a new sandbox profile. See the [Sandbox Guide](/en/guides/sandbox) for the full profile schema.
 
+```bash title="curl"
+curl -X POST http://agentcomputer.local:8080/v1/sandbox \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "code-review",
+    "filesystem": {"allow": ["/workspace/**"], "block": ["/etc/**", "/root/**"]},
+    "network": {"allow": ["github.com"], "block": ["*"]}
+  }'
+```
+
 ### Delete a Sandbox Profile
 
 ```http
@@ -234,6 +298,11 @@ DELETE /v1/sandbox/{profile_id}
 ```
 
 Permanently removes a sandbox profile. Tasks actively using the profile will continue to run under it until they complete.
+
+```bash title="curl"
+curl -X DELETE http://agentcomputer.local:8080/v1/sandbox/code-review \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
 
 ---
 
@@ -267,6 +336,11 @@ Returns a real-time snapshot of hardware and OS health.
   Number of currently running tasks.
 </ResponseField>
 
+```bash title="curl"
+curl http://agentcomputer.local:8080/v1/system/status \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ### Version Info
 
 ```http
@@ -275,14 +349,19 @@ GET /v1/system/version
 
 Returns the installed AgentOS version, build hash, and firmware revision.
 
+```bash title="curl"
+curl http://agentcomputer.local:8080/v1/system/version \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+```
+
 ---
 
 ## End-to-End Example
 
-The most common pattern is to create a task, then poll until it completes.
+The most common pattern is to create a task, then poll until it completes. Alternatively, open the stream endpoint for real-time output.
 
 <CodeGroup>
-```bash title="Create task"
+```bash title="1 — Create task"
 curl -X POST http://agentcomputer.local:8080/v1/tasks \
   -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY" \
   -H "Content-Type: application/json" \
@@ -294,10 +373,18 @@ curl -X POST http://agentcomputer.local:8080/v1/tasks \
   }'
 # {"task_id":"tsk_01j9xABC","status":"pending","created_at":"2025-01-15T10:30:00Z"}
 ```
-```bash title="Poll status"
+```bash title="2 — Poll status"
 curl http://agentcomputer.local:8080/v1/tasks/tsk_01j9xABC \
   -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
 # {"task_id":"tsk_01j9xABC","status":"completed","result":"Found 3 TODOs: ...","steps":[...],"created_at":"...","completed_at":"..."}
+```
+```bash title="3 — Or stream output"
+curl -N http://agentcomputer.local:8080/v1/tasks/tsk_01j9xABC/stream \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+# data: {"type":"step_start","step_id":"step_1"}
+# data: {"type":"text","text":"Scanning ./src ...","step_id":"step_1"}
+# data: {"type":"step_end","step_id":"step_1"}
+# data: {"type":"done"}
 ```
 </CodeGroup>
 

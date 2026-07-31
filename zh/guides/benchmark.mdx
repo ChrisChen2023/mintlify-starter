@@ -21,183 +21,140 @@ description: "使用内置基准工具包测试 Agent Computer 的模型吞吐�
 
 ## 系统级吞吐评测
 
-`agentctl bench run` 命令可对推理引擎进行全面的系统级压测，涵盖首 Token 延迟（TTFT）、Token 生成速率、功耗与温度等关键指标。
+使用 `agentctl bench run` 测量任意已加载模型的核心推理指标。命令在运行期间实时流式输出统计数据，完成后生成结构化报告。
 
-<Tabs>
-  <Tab title="基础评测">
-    使用默认参数对指定模型进行快速基线测试：
+<Steps>
+  <Step title="运行吞吐基准测试">
+    指定模型、运行时长和输出格式。两分钟的运行时长足以采集稳定的持续吞吐量与热功耗数据。
 
     ```bash
-    agentctl bench run --model qwen2.5-7b-instruct
+    agentctl bench run --model qwen2.5-7b-instruct --duration 120s --report json
     ```
+  </Step>
 
-    测试完成后，结果将以 JSON 格式输出：
+  <Step title="查看 JSON 报告">
+    当设置 `--report json` 时，报告将写入 `~/.agentcomputer/bench/results/` 并同步打印到标准输出。
 
-    ```json
+    ```json bench-result.json
     {
       "model": "qwen2.5-7b-instruct",
-      "quantization": "Q4_K_M",
-      "metrics": {
-        "ttft_ms": 312,
-        "tokens_per_second": 47.3,
-        "peak_vram_gb": 4.8,
-        "avg_power_watts": 165,
-        "gpu_temp_celsius": 72,
-        "total_tokens_generated": 8192,
-        "test_duration_seconds": 173
-      },
-      "timestamp": "2025-07-01T10:23:45Z"
+      "ttft_ms": 142,
+      "tokens_per_sec": 58.4,
+      "power_watts": 38.2,
+      "temp_celsius": 71.5,
+      "vram_used_gb": 5.9
     }
     ```
 
-    | 指标 | 说明 |
+    | 字段 | 含义 |
     |------|------|
-    | `ttft_ms` | 首 Token 延迟，单位毫秒 |
-    | `tokens_per_second` | 持续生成速率 |
-    | `peak_vram_gb` | 测试期间峰值显存占用 |
-    | `avg_power_watts` | 测试期间平均功耗 |
-    | `gpu_temp_celsius` | 测试期间 GPU 峰值温度 |
-  </Tab>
+    | `ttft_ms` | 首 Token 延迟（毫秒） |
+    | `tokens_per_sec` | 持续解码吞吐量 |
+    | `power_watts` | 运行期间的平均整板功耗 |
+    | `temp_celsius` | 芯片峰值温度 |
+    | `vram_used_gb` | 峰值显存占用 |
+  </Step>
+</Steps>
 
-  <Tab title="高级参数">
-    通过额外参数自定义测试场景：
-
-    ```bash
-    agentctl bench run \
-      --model qwen2.5-7b-instruct \
-      --concurrency 4 \
-      --duration 300 \
-      --input-tokens 512 \
-      --output-tokens 1024 \
-      --output json \
-      --save-to ./results/bench-$(date +%Y%m%d).json
-    ```
-
-    参数说明：
-
-    | 参数 | 说明 |
-    |------|------|
-    | `--concurrency` | 并发请求数，用于测试多任务场景 |
-    | `--duration` | 测试持续时长（秒） |
-    | `--input-tokens` | 每次请求的输入 Token 数 |
-    | `--output-tokens` | 每次请求期望的输出 Token 数 |
-    | `--save-to` | 将结果保存到指定 JSON 文件 |
-  </Tab>
-</Tabs>
-
-<Warning>
-高负载压测会使 GPU 长时间处于满载状态。请确保设备散热良好、机箱通风畅通，并避免在超过 85°C 的环境温度下持续运行超过 30 分钟的压测。
-</Warning>
+<Tip>
+  评测时请确保设备接通电源且散热通风良好。运行途中触发的热降频会使 `tokens_per_sec` 结果偏低，掩盖设备的真实峰值性能。
+</Tip>
 
 ---
 
 ## Agentic 任务完成率
 
-除了吞吐量指标，Agentic 任务完成率反映了模型在真实工具使用场景中的实际能力。Agent Computer 内置了 SWE-bench 与 GAIA 两套主流评测集。
+吞吐量指标告诉您模型生成 Token 的速度，而 Agentic 基准测试则衡量模型实际解决问题的能力。AgentOS 内置了对 **SWE-bench**（软件工程任务）和 **GAIA**（通用 AI 助手任务）的支持。
 
-**SWE-bench（代码修复能力）**
+<CodeGroup>
+  ```bash SWE-bench Lite
+  # 运行 SWE-bench lite 子集
+  agentctl bench run --suite swe-bench-lite --model qwen2.5-7b-instruct
+  ```
 
-```bash
-# 运行完整 SWE-bench Lite 评测集（约 300 个任务，耗时较长）
-agentctl bench agentic --suite swe-bench-lite --model qwen2.5-7b-instruct
+  ```bash GAIA Level 1
+  # 运行 GAIA level-1
+  agentctl bench run --suite gaia-l1 --model qwen2.5-7b-instruct \
+    --tool filesystem \
+    --tool web-search
+  ```
+</CodeGroup>
 
-# 快速运行小样本子集（50 个任务，用于快速验证）
-agentctl bench agentic \
-  --suite swe-bench-lite \
-  --model qwen2.5-7b-instruct \
-  --sample 50
-```
+**SWE-bench Lite** 向 Agent 呈现真实的 GitHub Issue，要求其生成能让失败测试通过的代码补丁。它衡量模型是否具备阅读代码库、分析 bug 并编写正确代码的能力——这正是软件工程 Agent 的核心循环。
 
-**GAIA（通用 Agent 能力）**
+**GAIA Level 1** 提供需要工具调用（网络搜索、文件读取、计算）的多步骤推理任务，衡量通用 Agentic 能力，能有效预测模型在开放式助手工作流中的实际表现。
 
-```bash
-# 运行 GAIA Level 1 评测
-agentctl bench agentic \
-  --suite gaia-l1 \
-  --model qwen2.5-7b-instruct \
-  --tools filesystem,browser,code-interpreter
+评测套件运行完成后，终端将打印摘要报告：
+
+```text 示例套件报告
+Suite:        swe-bench-lite
+Model:        qwen2.5-7b-instruct
+Tasks run:    50
+Resolved:     19 / 50  (38.0%)
+Avg time/task: 84s
+Avg tokens/task: 6,240
+Report saved: ~/.agentcomputer/bench/results/swe-bench-lite-20250601-143200.json
 ```
 
 <Note>
-完整的 SWE-bench 评测通常需要 2–6 小时。建议在设备低负载时段运行，并使用 `--save-to` 参数保存结果以供后续比对。
+  SWE-bench 和 GAIA 的任务文件在首次运行时下载并缓存到本地。请确保 Agent Computer 可访问互联网，或预先通过 `agentctl bench fetch --suite swe-bench-lite` 暂存任务数据包。
 </Note>
 
 ---
 
 ## 自定义测评工具包
 
-当内置评测集无法覆盖您的具体业务场景时，可以通过 `benchmark.yaml` 定义完全自定义的测评工具包：
+您可以定义自己的任务集，对特定领域的 Agent 行为进行基准测试——代码审查、文档问答、安全分析，或任何您的工作流所需的场景。
 
-```yaml
-# benchmark.yaml — 自定义测评配置示例
-name: "my-coding-assistant-bench"   # 测评包名称
-description: "代码助手场景专项评测"  # 测评说明
-version: "1.0.0"
+<Steps>
+  <Step title="编写基准测试配置文件">
+    声明套件名称、模型、所需工具以及任务列表。每个任务需指定提示词、必须出现在 Agent 响应中的期望关键词，以及单任务超时时间。
 
-# 待测模型列表（支持一次性对比多个模型）
-models:
-  - qwen2.5-7b-instruct
-  - qwen2.5-14b-instruct
+    ```yaml benchmark.yaml
+    suite: my-code-review
+    model: qwen2.5-7b-instruct
+    tools:
+      - filesystem
+      - github
+    tasks:
+      - id: task-001
+        prompt: "审查 /workspace/pr.diff 中的差异，列出所有安全问题"
+        expected_keywords: ["injection", "XSS", "sanitize"]
+        timeout_s: 120
+    ```
+  </Step>
 
-# 启用的 MCP 工具（与实际任务环境保持一致）
-tools:
-  - filesystem
-  - code-interpreter
+  <Step title="运行自定义套件">
+    将配置文件传入 `agentctl bench run`。
 
-# 评测任务定义
-tasks:
-  - id: "code-review-001"
-    type: "agentic"              # 任务类型：agentic（工具调用）或 chat（纯对话）
-    prompt: "审查 /workspace/main.py 并列出所有潜在的安全漏洞"
-    expected_keywords:           # 期望输出中包含的关键词（用于自动评分）
-      - "SQL 注入"
-      - "输入验证"
-    timeout_seconds: 120
+    ```bash
+    agentctl bench run --config benchmark.yaml
+    ```
+  </Step>
+</Steps>
 
-  - id: "refactor-001"
-    type: "agentic"
-    prompt: "将 /workspace/utils.py 中的同步函数全部重构为 async/await 形式"
-    success_criteria: "file_modified"  # 成功标准：文件被修改
-    timeout_seconds: 180
-
-# 系统级指标阈值（低于阈值将在报告中标红警告）
-thresholds:
-  ttft_ms: 500          # 首 Token 延迟上限
-  tokens_per_second: 20 # 最低生成速率
-  gpu_temp_celsius: 85  # GPU 温度上限
-```
-
-运行自定义测评：
-
-```bash
-agentctl bench run --config benchmark.yaml --output json --save-to ./bench-results/
-```
+<Tip>
+  为每个任务添加 `expected_keywords`，即可获得通过/失败信号，无需人工审阅。基准测试运行器会检查 Agent 最终响应中是否包含这些关键词，并据此标记任务结果。
+</Tip>
 
 ---
 
 ## 查看评测报告
 
-**命令行报告摘要**
+列出最近的基准测试运行记录，并通过 CLI 或 Dashboard 直接打开任意已保存的报告。
 
-```bash
-# 查看最近一次评测的摘要报告
-agentctl bench report
+<CodeGroup>
+  ```bash CLI
+  # 显示最近五条基准测试报告
+  agentctl bench report --last 5
+  ```
 
-# 对比两次评测结果（使用保存的 JSON 文件）
-agentctl bench compare \
-  ./bench-results/bench-20250701.json \
-  ./bench-results/bench-20250715.json
-```
+  ```text 示例输出
+  ID                              SUITE              MODEL                    SCORE   DATE
+  swe-bench-lite-20250601-143200  swe-bench-lite     qwen2.5-7b-instruct      38.0%   2025-06-01 14:32
+  gaia-l1-20250601-120015        gaia-l1            qwen2.5-7b-instruct      62.0%   2025-06-01 12:00
+  throughput-20250531-091200     throughput         qwen2.5-7b-instruct      —       2025-05-31 09:12
+  ```
+</CodeGroup>
 
-**控制台 Dashboard 面板**
-
-在 AgentOS 控制台中，点击左侧导航栏的**性能评测**（Benchmarks）面板，可查看：
-
-- 历史评测结果的时序趋势图
-- 多模型横向对比雷达图
-- 功耗与温度的热力图分布
-- 单次评测的完整原始数据导出
-
-<Tip>
-建议在每次更新模型版本或调整量化参数后都运行一次基线评测，并将结果保存归档。持续的评测历史将帮助您直观地追踪性能变化趋势。
-</Tip>
+您也可以打开 **Dashboard → Benchmark** 面板并排比较多次运行结果，按模型或套件筛选，并导出 CSV 数据用于长期追踪。该面板将 `tokens_per_sec` 和任务完成率绘制在同一时间轴上，方便您将固件更新或量化参数调整与指标变化直接关联起来。

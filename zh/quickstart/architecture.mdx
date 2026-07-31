@@ -1,7 +1,7 @@
 ---
 title: "AgentOS 架构：四层 AI 技术栈详解"
 sidebarTitle: "架构"
-description: "深入理解 Agent Computer 的四层架构：本地模型核心、推理引擎、AgentOS 编排层以及 Agent 任务接口层。"
+description: "深入理解 Agent Computer 的四层架构：本地模型核心层、推理引擎与 OpenAI 兼容 API 层、AgentOS 编排与 MCP 工具链层，以及 Agent 任务接口层。"
 ---
 
 Agent Computer 围绕一套经过深思熟虑的四层架构构建，每一层都有单一、明确的职责。AgentOS 并未将所有功能堆砌在一个庞大的单体服务中，而是将模型运行时、推理 API、编排引擎与面向开发者的接口层分离为独立的层次。这种分离使系统更易于理解、更易于扩展，并且在出现问题时更易于调试。本页面将深入介绍每一层，并展示它们在运行时如何相互连接。
@@ -127,4 +127,4 @@ AgentOS 预装了以下 MCP 服务器：
   第一层和第三层不暴露公开的 HTTP 端口。它们通过内部 IPC 通道与相邻层通信。从你的开发机器上，只需访问 8080 和 8081 端口即可。
 </Note>
 
-现在你已理解完整的架构体系，可以继续探索 [Blueprint 打包](/en/guides/blueprint)，了解如何将整个技术栈配置定义为单一 YAML 文件并进行可重现部署。
+现在你已理解完整的架构体系，可以继续探索 [Blueprint 打包](/zh/guides/blueprint)，了解如何将整个技术栈配置定义为单一 YAML 文件并进行可重现部署。

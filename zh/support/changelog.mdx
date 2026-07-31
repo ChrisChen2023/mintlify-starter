@@ -1,0 +1,117 @@
+---
+title: "Agent Computer 版本更新日志"
+sidebarTitle: "更新日志"
+description: "记录 Agent Computer 与 AgentOS 每次版本更新的新特性、功能改进、Bug 修复与破坏性变更。"
+---
+
+本页面记录 Agent Computer 硬件平台与 AgentOS 软件系统的每次版本更新内容，包括新增特性、功能改进、Bug 修复与需要开发者注意的破坏性变更。建议在每次更新前完整阅读相关版本的发布说明。
+
+---
+
+## v1.2.0 — 2025 年 1 月 15 日
+
+### 新增特性
+
+**双层沙箱架构升级**
+
+引入第二层硬件级隔离沙箱，结合现有的进程级沙箱形成双重防护。敏感任务可独立运行在完全隔离的硬件域中，即使进程沙箱被突破，第二层防护也能阻止横向渗透。
+
+**OpenTelemetry 遥测全覆盖**
+
+AgentOS 现在对所有 Agent 任务的执行过程生成完整的 OpenTelemetry 追踪数据，包括每次 LLM 调用的延迟、token 消耗、工具调用链路与沙箱操作记录。可通过 Jaeger 或 Grafana Tempo 可视化查看。
+
+```bash 配置遥测导出端点
+agentctl telemetry configure \
+  --exporter otlp \
+  --endpoint http://localhost:4317
+```
+
+**蓝图版本控制**
+
+蓝图文件现在支持语义化版本（SemVer）声明，`agentctl blueprint apply` 在应用蓝图前会自动检查版本兼容性，不兼容时给出明确提示而非静默失败。
+
+**多模型并发推理**
+
+推理 API 现在支持多个不同规格的模型同时加载，根据显存容量自动分配资源。小模型（≤7B）可同时保持多个实例以提升并发吞吐量。
+
+### 功能改进
+
+- `agentctl task logs` 现在支持 `--since` 参数，可按时间戳过滤日志输出
+- 沙箱文件系统挂载现在支持细粒度权限控制，可对单个文件设置只读/只写/读写策略
+- 模型下载支持断点续传，网络中断后可从已下载位置继续，无需重新开始
+- AgentOS 控制台新增「任务历史」页面，可搜索和回放历史任务的完整执行轨迹
+
+### Bug 修复
+
+- 修复长时间运行任务（超过 2 小时）在某些情况下静默退出的问题
+- 修复 MCP Server 在 macOS Sequoia 上偶发的 stdio 通信超时问题
+- 修复多 GPU 配置下模型加载时显存分配不均衡的问题
+- 修复 `agentctl blueprint apply` 在路径包含空格时解析失败的问题
+
+### 破坏性变更
+
+<Warning>
+以下变更可能影响现有配置与脚本，升级前请仔细检查。
+</Warning>
+
+- REST API `POST /v1/tasks` 的响应字段 `task_id` 已重命名为 `id`，旧字段名将在 v1.3.0 中移除
+- 蓝图文件 `sandbox.network.whitelist` 字段已重命名为 `sandbox.network.allowed_domains`
+- Python SDK 最低支持版本升级至 Python 3.11
+
+---
+
+## v1.1.0 — 2024 年 10 月 8 日
+
+### 新增特性
+
+**MCP 工具链正式发布**
+
+Model Context Protocol 工具链现已稳定发布，提供 Python 与 TypeScript 双语言 SDK，官方内置文件系统、代码解释器、GitHub 与 SQLite 四个标准工具服务器，第三方工具可通过配置文件注册。
+
+**推理 API 流式输出优化**
+
+`/v1/chat/completions` 接口的流式模式（SSE）性能大幅提升，首 token 延迟降低 40%，支持更长上下文窗口（最长 128K tokens）的流式输出。
+
+**蓝图画廊上线**
+
+官方发布代码审查 Agent、报表生成 Agent 等预置蓝图，`agentctl blueprint apply` 一命令部署，开箱即用。
+
+**`agentctl` CLI 全面重构**
+
+命令行工具从零重写，引入更一致的参数风格与更友好的错误提示。新增 `--output json` 选项，便于在脚本中解析输出。
+
+### 功能改进
+
+- 沙箱网络过滤策略支持通配符域名，例如 `*.github.com`
+- 模型加载时间减少约 30%（通过内存映射优化实现）
+- AgentOS 控制台新增暗色主题支持
+
+### Bug 修复
+
+- 修复 AgentOS 在 Linux 低内存环境（RAM 低于 32 GB）下启动失败的问题
+- 修复 `agentctl model list` 偶发显示模型状态不准确的问题
+- 修复任务取消后沙箱残留进程未清理的问题
+
+---
+
+## v1.0.0 — 2024 年 7 月 1 日
+
+### 正式发布
+
+Agent Computer 与 AgentOS v1.0.0 正式面向公众发布，这是首个生产就绪版本，标志着 Agent Computer 平台从内测阶段进入正式商用阶段。
+
+### 核心功能
+
+- **AgentOS 操作系统**：专为本地 AI 工作负载优化的操作系统，内置任务调度、资源管理与安全隔离能力
+- **本地模型推理**：支持 Llama、Qwen、Mistral 等主流开源模型的本地部署与推理
+- **OpenAI 兼容推理 API**：`/v1/chat/completions` 与 `/v1/completions` 接口，无需修改代码即可接入现有 OpenAI 应用
+- **单层进程沙箱**：所有 Agent 任务在独立的沙箱进程中运行，严格限制文件系统与网络访问范围
+- **REST API**：完整的任务管理、模型控制与系统状态 API
+- **AgentOS 控制台**：基于 Web 的可视化管理界面，提供任务监控、模型管理与系统状态仪表盘
+- **Blueprint YAML**：蓝图配置格式初版规范，支持基础的任务描述与沙箱配置
+
+### 已知限制
+
+- v1.0.0 的沙箱为单层架构，双层硬件隔离将在 v1.2.0 中引入
+- MCP 工具链处于实验阶段，API 可能在后续版本中变更
+- 多 GPU 推理支持有限，完整多 GPU 支持将在 v1.1.x 中改进

@@ -1,0 +1,141 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Agent Computer",
+  "projectDescription": "Agent Computer is a local AI workstation device for developers and AI teams, combining AgentOS, on-device model serving, MCP toolchain, sandboxed execution, telemetry, and blueprint packaging into a single integrated developer platform.",
+  "theme": "aspen",
+  "primaryColor": "#ef7025",
+  "lightColor": "#eec9bc",
+  "darkColor": "#4fa1ab",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "English",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "en/introduction",
+              "en/quickstart/unboxing",
+              "en/quickstart/first-agent",
+              "en/quickstart/architecture"
+            ]
+          },
+          {
+            "group": "Developer Guides",
+            "pages": [
+              "en/guides/benchmark",
+              "en/guides/model-developer",
+              "en/guides/mcp-tool-developer",
+              "en/guides/sandbox",
+              "en/guides/telemetry",
+              "en/guides/blueprint"
+            ]
+          },
+          {
+            "group": "API Reference",
+            "pages": [
+              "en/reference/agentos-rest-api",
+              "en/reference/inference-api",
+              "en/reference/client-sdk",
+              "en/reference/mcp-sdk",
+              "en/reference/cli"
+            ]
+          },
+          {
+            "group": "Blueprints & Examples",
+            "pages": [
+              "en/blueprints/overview",
+              "en/blueprints/code-review-agent",
+              "en/blueprints/report-agent",
+              "en/blueprints/mcp-gallery"
+            ]
+          },
+          {
+            "group": "Support",
+            "pages": [
+              "en/support/changelog",
+              "en/support/troubleshooting",
+              "en/support/community"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "中文",
+        "groups": [
+          {
+            "group": "快速开始",
+            "pages": [
+              "zh/introduction",
+              "zh/quickstart/unboxing",
+              "zh/quickstart/first-agent",
+              "zh/quickstart/architecture"
+            ]
+          },
+          {
+            "group": "开发者指南",
+            "pages": [
+              "zh/guides/benchmark",
+              "zh/guides/model-developer",
+              "zh/guides/mcp-tool-developer",
+              "zh/guides/sandbox",
+              "zh/guides/telemetry",
+              "zh/guides/blueprint"
+            ]
+          },
+          {
+            "group": "API 参考",
+            "pages": [
+              "zh/reference/agentos-rest-api",
+              "zh/reference/inference-api",
+              "zh/reference/client-sdk",
+              "zh/reference/mcp-sdk",
+              "zh/reference/cli"
+            ]
+          },
+          {
+            "group": "蓝图与示例",
+            "pages": [
+              "zh/blueprints/overview",
+              "zh/blueprints/code-review-agent",
+              "zh/blueprints/report-agent",
+              "zh/blueprints/mcp-gallery"
+            ]
+          },
+          {
+            "group": "支持与社区",
+            "pages": [
+              "zh/support/changelog",
+              "zh/support/troubleshooting",
+              "zh/support/community"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "AgentOS — local AI operating system with orchestration scheduler and MCP tool dispatch",
+    "On-device open-weight model serving with OpenAI-compatible REST API",
+    "Hardware + software dual-layer sandbox (network, filesystem, process isolation)",
+    "MCP (Model Context Protocol) toolchain — build, register, and debug custom tool servers",
+    "Built-in benchmark suite for TTFT, throughput, power, and agentic task completion (SWE-bench/GAIA)",
+    "Local LoRA fine-tuning with AgentOS model adapter integration",
+    "OpenTelemetry-based telemetry with Chain-of-Thought trace capture and local visualization",
+    "Blueprint YAML packaging — bundle model + MCP tools + prompts + sandbox config for one-click distribution",
+    "AgentOS CLI for full device management from the terminal",
+    "Python and TypeScript client SDKs for remote AgentOS control"
+  ],
+  "publicApiSurface": [
+    "AgentOS REST API — /v1/agents, /v1/tasks, /v1/sandbox, /v1/models, /v1/system",
+    "OpenAI-Compatible Inference API — POST /v1/chat/completions, POST /v1/completions, GET /v1/models",
+    "AgentOS Python SDK — AgentClient, SandboxClient, ModelClient, TaskPoller",
+    "AgentOS TypeScript SDK — AgentClient, SandboxClient, ModelClient",
+    "MCP Server SDK (Python) — MCPServer, tool(), resource(), @schema decorator",
+    "MCP Server SDK (TypeScript) — createServer(), defineTool(), defineResource()",
+    "AgentOS CLI — agentctl model, agentctl task, agentctl sandbox, agentctl blueprint, agentctl telemetry, agentctl bench",
+    "Blueprint YAML spec — model, tools, prompt, sandbox, publish fields",
+    "Benchmark Toolkit CLI — agentctl bench run, agentctl bench report",
+    "OpenTelemetry trace export endpoint — OTLP/gRPC and OTLP/HTTP"
+  ]
+}

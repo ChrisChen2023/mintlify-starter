@@ -1,0 +1,130 @@
+---
+title: "AgentOS 架构：四层 AI 技术栈详解"
+sidebarTitle: "架构"
+description: "深入理解 Agent Computer 的四层架构：本地模型核心、推理引擎、AgentOS 编排层以及 Agent 任务接口层。"
+---
+
+Agent Computer 围绕一套经过深思熟虑的四层架构构建，每一层都有单一、明确的职责。AgentOS 并未将所有功能堆砌在一个庞大的单体服务中，而是将模型运行时、推理 API、编排引擎与面向开发者的接口层分离为独立的层次。这种分离使系统更易于理解、更易于扩展，并且在出现问题时更易于调试。本页面将深入介绍每一层，并展示它们在运行时如何相互连接。
+
+## 层次概览
+
+```mermaid
+graph TD
+    A["第四层 — Agent 任务接口层\nPOST /v1/tasks · AgentOS Dashboard\n端口 8080"] --> B
+    B["第三层 — AgentOS 编排与 MCP 工具链层\n任务调度器 · MCP 协议 · 沙箱 · OTel 追踪"] --> C
+    C["第二层 — 推理引擎与 OpenAI 兼容 API 层\nllama.cpp / vLLM · POST /v1/chat/completions\n端口 8081"] --> D
+    D["第一层 — 本地模型核心层\n设备 GPU/NPU 上的开源权重 LLM\nQwen · LLaMA · Mistral · DeepSeek"]
+```
+
+<Tip>
+  可以将这些层次想象成同心圆环。用户请求从第四层进入，向内传递至第一层进行推理，结果再向外逐层返回。任何请求都不会越出设备边界。
+</Tip>
+
+## 第一层 — 本地模型核心层
+
+最内层是设备上的 GPU 和 NPU 运行时，负责加载并执行开源权重语言模型。Agent Computer 搭载的硬件经过专门选型，能够为 7B 至 70B 参数规模的模型提供足够的显存和计算吞吐量，以实现实用的推理速度。
+
+**支持的模型系列：** Qwen 2.5、LLaMA 3、Mistral、Mixtral、DeepSeek，以及任何兼容格式的模型。
+
+**支持的权重格式：**
+- **GGUF** — llama.cpp 使用的量化格式；支持 Q4_K_M、Q5_K_M、Q8_0 和 FP16 变体
+- **AWQ** — 激活感知权重量化，由 vLLM 后端支持，可提供更高的推理吞吐量
+- **HuggingFace Safetensors** — 全精度权重，从本地模型注册表直接加载
+
+在此层，任何数据都不会离开设备。模型权重存储在本地 NVMe 存储上，并由推理引擎映射到 GPU 显存中。推理过程中不存在任何网络调用——即便是 token 流式输出也不例外。
+
+<Note>
+  你可以使用 `agentctl model pull <model-id>` 从 AgentOS 模型中心拉取新模型，或使用 `agentctl model import --path /path/to/weights` 导入你本地已有的模型，将其添加到注册表中。
+</Note>
+
+## 第二层 — 推理引擎与 OpenAI 兼容 API 层
+
+第二层将模型运行时封装在生产级推理引擎中，并通过标准 REST API 对外暴露。AgentOS 会根据模型格式和可用硬件自动选择最优后端：
+
+- **llama.cpp 后端** — 用于 GGUF 量化模型；针对较低显存占用和快速冷启动进行了优化
+- **vLLM 后端** — 用于 AWQ 和 Safetensors 模型；通过 PagedAttention 和连续批处理提供更高吞吐量
+
+两个后端在 **8081 端口**上暴露完全相同的 OpenAI 兼容接口：
+
+| 接口 | 方法 | 描述 |
+|---|---|---|
+| `/v1/models` | GET | 列出已加载的模型 |
+| `/v1/chat/completions` | POST | 对话推理（支持流式传输） |
+| `/v1/completions` | POST | 传统文本补全 |
+| `/v1/embeddings` | POST | 文本嵌入向量 |
+
+由于 API 接口兼容 OpenAI，你可以使用任何现有的 OpenAI 客户端库——Python `openai`、TypeScript `openai`、LangChain、LlamaIndex 或直接发送 HTTP 请求——无需任何修改：
+
+```python
+import openai
+
+client = openai.OpenAI(
+    api_key="local",  # 任何非空字符串均有效
+    base_url="http://agentcomputer.local:8081/v1",
+)
+
+response = client.chat.completions.create(
+    model="qwen2.5-7b-instruct",
+    messages=[{"role": "user", "content": "Explain PagedAttention in two sentences."}],
+    stream=True,
+)
+for chunk in response:
+    print(chunk.choices[0].delta.content or "", end="", flush=True)
+```
+
+<Tip>
+  第二层在设计上独立于第三层和第四层。你可以直接通过任何 HTTP 客户端使用推理 API，而无需经过 AgentOS 任务系统——这对于已有自己编排逻辑的现有流水线集成 Agent Computer 非常有用。
+</Tip>
+
+## 第三层 — AgentOS 编排与 MCP 工具链层
+
+第三层是 AgentOS 相对于普通推理服务器所增加的核心价值所在。当你提交一个 Agent 任务时，AgentOS 调度器接管请求并管理完整的 Agent 循环：
+
+1. **任务规划** — 调度器通过第二层将初始提示词和可用工具 schema 发送给模型。
+2. **工具分发** — 当模型发出工具调用时，AgentOS 使用[模型上下文协议](https://modelcontextprotocol.io)将其路由到相应的已注册 MCP 服务器。
+3. **上下文管理** — AgentOS 维护不断增长的对话上下文，在上下文窗口接近上限时自动压缩历史记录，并自动处理多轮工具调用结果的注入。
+4. **重试与错误处理** — 失败的工具调用将以指数退避方式重试，直至达到可配置的上限，之后任务被标记为失败。
+5. **沙箱强制执行** — 每个工具执行都在硬件 + 软件双层沙箱内运行。MCP 服务器进程以受限的文件系统、网络和系统调用访问权限进行隔离。
+6. **OpenTelemetry 追踪** — 每个 span（任务开始、工具调用、模型调用、工具结果、任务结束）都作为 OTel 追踪数据发出。追踪数据本地存储，并可选择性地转发至外部收集器。
+
+AgentOS 预装了以下 MCP 服务器：
+
+| MCP 服务器 | 描述 | 默认状态 |
+|---|---|---|
+| `filesystem` | 对 `/workspace` 的读写访问 | 已禁用 |
+| `shell` | 在沙箱中执行 Shell 命令 | 已禁用 |
+| `browser` | 无头 Chromium 网页浏览 | 已禁用 |
+| `code-exec` | 在隔离运行时中执行 Python/JS 代码 | 已禁用 |
+
+所有内置服务器默认禁用，必须遵循最小权限原则显式启用。
+
+## 第四层 — Agent 任务接口与 UI 层
+
+最外层是你与整个技术栈交互的界面，由两个组件构成：
+
+**任务 REST API（端口 8080）：**
+
+| 接口 | 方法 | 描述 |
+|---|---|---|
+| `/v1/tasks` | POST | 创建并启动一个新的 Agent 任务 |
+| `/v1/tasks` | GET | 列出所有任务及其状态 |
+| `/v1/tasks/{id}` | GET | 获取任务详情和结果 |
+| `/v1/tasks/{id}/stream` | GET | 任务输出的 Server-Sent Events 流 |
+| `/v1/tasks/{id}/trace` | GET | 该任务的完整 OTel 追踪记录 |
+
+**AgentOS Dashboard（端口 8080）：** 一个基于任务 API 构建的浏览器 Web UI。使用它可以管理模型、启用工具、交互式提交任务、浏览任务历史和检查追踪记录——无需编写任何代码。
+
+## 端口与接口参考
+
+| 层次 | 组件 | 端口 | 主要接口 |
+|---|---|---|---|
+| 第一层 | 模型运行时 | — | 内部通信（无直接 HTTP） |
+| 第二层 | 推理引擎 | 8081 | `POST /v1/chat/completions` |
+| 第三层 | MCP 编排层 | — | 内部 Unix Socket IPC |
+| 第四层 | 任务 API + Dashboard | 8080 | `POST /v1/tasks` |
+
+<Note>
+  第一层和第三层不暴露公开的 HTTP 端口。它们通过内部 IPC 通道与相邻层通信。从你的开发机器上，只需访问 8080 和 8081 端口即可。
+</Note>
+
+现在你已理解完整的架构体系，可以继续探索 [Blueprint 打包](/en/guides/blueprint)，了解如何将整个技术栈配置定义为单一 YAML 文件并进行可重现部署。

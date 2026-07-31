@@ -1,0 +1,90 @@
+---
+title: "Agent Computer 社区与开发者支持"
+sidebarTitle: "社区支持"
+description: "通过 GitHub Discussions、Discord 社区、官方文档与企业支持渠道获取 Agent Computer 使用帮助与技术交流。"
+---
+
+Agent Computer 拥有活跃的开发者社区，无论您是刚开始探索本地 AI 工作流，还是正在构建生产级 Agent 应用，都能在这里找到所需的帮助与灵感。以下是获取支持与参与社区的各种渠道。
+
+---
+
+## 支持渠道
+
+<CardGroup cols={2}>
+  <Card
+    title="GitHub Discussions"
+    icon="github"
+    href="https://github.com/agentcomputer/agentcomputer/discussions"
+  >
+    在官方 GitHub 仓库发起技术讨论、分享使用经验或提出功能建议。问题与解答会被永久存档，方便他人搜索参考。
+  </Card>
+  <Card
+    title="Discord 开发者社区"
+    icon="discord"
+    href="https://discord.gg/agentcomputer"
+  >
+    加入实时聊天社区，与全球开发者交流 Agent 构建技巧、蓝图配置经验与 MCP 工具开发心得。官方团队成员每天活跃在线。
+  </Card>
+  <Card
+    title="官方技术文档"
+    icon="book-open"
+    href="/zh/introduction"
+  >
+    完整的产品文档，涵盖快速入门、API 参考、SDK 手册、蓝图画廊与故障排查指南，持续更新维护。
+  </Card>
+  <Card
+    title="企业支持计划"
+    icon="building"
+    href="mailto:enterprise@agentcomputer.ai"
+  >
+    企业用户可申请专属技术支持，包含 SLA 保障、定制化部署咨询与优先 Bug 修复通道。联系邮箱：enterprise@agentcomputer.ai
+  </Card>
+</CardGroup>
+
+---
+
+## 提交 Bug 报告
+
+发现 Bug 时，请在 GitHub Issues 提交报告并附上诊断信息，帮助我们更快定位与修复问题：
+
+```bash title="生成诊断报告"
+# 生成包含系统信息与关键日志的诊断压缩包
+agentctl debug dump --output ./bug-report.tar.gz --include-logs
+```
+
+**高质量 Bug 报告应包含：**
+- 问题的完整复现步骤（越详细越好）
+- 预期行为与实际行为的对比描述
+- 使用的 AgentOS 版本（`agentctl system status` 可查看）
+- `agentctl debug dump` 生成的诊断报告附件
+
+---
+
+## 贡献蓝图与 MCP 工具
+
+我们欢迎社区成员贡献蓝图配置与 MCP 工具示例，优质贡献将被纳入官方文档的蓝图画廊。
+
+**贡献流程：**
+
+1. Fork [agentcomputer/blueprints](https://github.com/agentcomputer/blueprints) 仓库
+2. 在 `community/` 目录下添加您的蓝图 YAML 文件或 MCP Server 源码
+3. 在 README 中补充功能说明、前置要求与使用示例
+4. 提交 Pull Request，社区维护者将在 3 个工作日内完成审核
+
+```bash title="克隆蓝图仓库"
+git clone https://github.com/agentcomputer/blueprints.git
+cd blueprints
+```
+
+---
+
+## 社区行为准则
+
+Agent Computer 社区致力于营造友善、包容的技术交流环境。参与任何社区渠道时，请遵守以下基本原则：
+
+- 尊重他人，保持专业与友好的交流态度
+- 提问前先搜索文档与已有讨论，避免重复提问
+- 分享解决方案时请附上完整的可复现示例
+- 不在社区渠道发布广告或无关推广内容
+
+我们期待与您一起构建更强大的本地 AI 生态！

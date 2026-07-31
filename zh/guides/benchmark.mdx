@@ -1,0 +1,203 @@
+---
+title: "Agent Computer 性能评测与基准指南"
+sidebarTitle: "性能评测"
+description: "使用内置基准工具包测试 Agent Computer 的模型吞吐量、首 Token 延迟、功耗及 Agentic 任务完成率。"
+---
+
+对 Agent Computer 进行系统性的性能评测，是选择合适模型、制定推理预算与规划多任务并发策略的重要依据。无论您是在为生产工作流选型，还是在量化不同量化格式之间的性能差异，内置的 `agentctl bench` 工具包都能帮助您获得可重现的量化数据。
+
+---
+
+## 为何进行基准测试
+
+在以下场景中，基准测试能为您提供关键的决策依据：
+
+- **模型选型**：在相同显存约束下，比较不同模型或量化级别（Q4、Q8、FP16）的吞吐量与质量权衡。
+- **热功耗预算**：了解设备在持续高负载下的功耗与散热表现，避免因过热触发降频。
+- **任务规划**：根据首 Token 延迟（TTFT）与持续生成速度，评估设备是否满足特定任务的实时性要求。
+- **多任务并发**：测试在同时运行多个 Agent 任务时的性能退化曲线，找到最优并发上限。
+
+---
+
+## 系统级吞吐评测
+
+`agentctl bench run` 命令可对推理引擎进行全面的系统级压测，涵盖首 Token 延迟（TTFT）、Token 生成速率、功耗与温度等关键指标。
+
+<Tabs>
+  <Tab title="基础评测">
+    使用默认参数对指定模型进行快速基线测试：
+
+    ```bash
+    agentctl bench run --model qwen2.5-7b-instruct
+    ```
+
+    测试完成后，结果将以 JSON 格式输出：
+
+    ```json
+    {
+      "model": "qwen2.5-7b-instruct",
+      "quantization": "Q4_K_M",
+      "metrics": {
+        "ttft_ms": 312,
+        "tokens_per_second": 47.3,
+        "peak_vram_gb": 4.8,
+        "avg_power_watts": 165,
+        "gpu_temp_celsius": 72,
+        "total_tokens_generated": 8192,
+        "test_duration_seconds": 173
+      },
+      "timestamp": "2025-07-01T10:23:45Z"
+    }
+    ```
+
+    | 指标 | 说明 |
+    |------|------|
+    | `ttft_ms` | 首 Token 延迟，单位毫秒 |
+    | `tokens_per_second` | 持续生成速率 |
+    | `peak_vram_gb` | 测试期间峰值显存占用 |
+    | `avg_power_watts` | 测试期间平均功耗 |
+    | `gpu_temp_celsius` | 测试期间 GPU 峰值温度 |
+  </Tab>
+
+  <Tab title="高级参数">
+    通过额外参数自定义测试场景：
+
+    ```bash
+    agentctl bench run \
+      --model qwen2.5-7b-instruct \
+      --concurrency 4 \
+      --duration 300 \
+      --input-tokens 512 \
+      --output-tokens 1024 \
+      --output json \
+      --save-to ./results/bench-$(date +%Y%m%d).json
+    ```
+
+    参数说明：
+
+    | 参数 | 说明 |
+    |------|------|
+    | `--concurrency` | 并发请求数，用于测试多任务场景 |
+    | `--duration` | 测试持续时长（秒） |
+    | `--input-tokens` | 每次请求的输入 Token 数 |
+    | `--output-tokens` | 每次请求期望的输出 Token 数 |
+    | `--save-to` | 将结果保存到指定 JSON 文件 |
+  </Tab>
+</Tabs>
+
+<Warning>
+高负载压测会使 GPU 长时间处于满载状态。请确保设备散热良好、机箱通风畅通，并避免在超过 85°C 的环境温度下持续运行超过 30 分钟的压测。
+</Warning>
+
+---
+
+## Agentic 任务完成率
+
+除了吞吐量指标，Agentic 任务完成率反映了模型在真实工具使用场景中的实际能力。Agent Computer 内置了 SWE-bench 与 GAIA 两套主流评测集。
+
+**SWE-bench（代码修复能力）**
+
+```bash
+# 运行完整 SWE-bench Lite 评测集（约 300 个任务，耗时较长）
+agentctl bench agentic --suite swe-bench-lite --model qwen2.5-7b-instruct
+
+# 快速运行小样本子集（50 个任务，用于快速验证）
+agentctl bench agentic \
+  --suite swe-bench-lite \
+  --model qwen2.5-7b-instruct \
+  --sample 50
+```
+
+**GAIA（通用 Agent 能力）**
+
+```bash
+# 运行 GAIA Level 1 评测
+agentctl bench agentic \
+  --suite gaia-l1 \
+  --model qwen2.5-7b-instruct \
+  --tools filesystem,browser,code-interpreter
+```
+
+<Note>
+完整的 SWE-bench 评测通常需要 2–6 小时。建议在设备低负载时段运行，并使用 `--save-to` 参数保存结果以供后续比对。
+</Note>
+
+---
+
+## 自定义测评工具包
+
+当内置评测集无法覆盖您的具体业务场景时，可以通过 `benchmark.yaml` 定义完全自定义的测评工具包：
+
+```yaml
+# benchmark.yaml — 自定义测评配置示例
+name: "my-coding-assistant-bench"   # 测评包名称
+description: "代码助手场景专项评测"  # 测评说明
+version: "1.0.0"
+
+# 待测模型列表（支持一次性对比多个模型）
+models:
+  - qwen2.5-7b-instruct
+  - qwen2.5-14b-instruct
+
+# 启用的 MCP 工具（与实际任务环境保持一致）
+tools:
+  - filesystem
+  - code-interpreter
+
+# 评测任务定义
+tasks:
+  - id: "code-review-001"
+    type: "agentic"              # 任务类型：agentic（工具调用）或 chat（纯对话）
+    prompt: "审查 /workspace/main.py 并列出所有潜在的安全漏洞"
+    expected_keywords:           # 期望输出中包含的关键词（用于自动评分）
+      - "SQL 注入"
+      - "输入验证"
+    timeout_seconds: 120
+
+  - id: "refactor-001"
+    type: "agentic"
+    prompt: "将 /workspace/utils.py 中的同步函数全部重构为 async/await 形式"
+    success_criteria: "file_modified"  # 成功标准：文件被修改
+    timeout_seconds: 180
+
+# 系统级指标阈值（低于阈值将在报告中标红警告）
+thresholds:
+  ttft_ms: 500          # 首 Token 延迟上限
+  tokens_per_second: 20 # 最低生成速率
+  gpu_temp_celsius: 85  # GPU 温度上限
+```
+
+运行自定义测评：
+
+```bash
+agentctl bench run --config benchmark.yaml --output json --save-to ./bench-results/
+```
+
+---
+
+## 查看评测报告
+
+**命令行报告摘要**
+
+```bash
+# 查看最近一次评测的摘要报告
+agentctl bench report
+
+# 对比两次评测结果（使用保存的 JSON 文件）
+agentctl bench compare \
+  ./bench-results/bench-20250701.json \
+  ./bench-results/bench-20250715.json
+```
+
+**控制台 Dashboard 面板**
+
+在 AgentOS 控制台中，点击左侧导航栏的**性能评测**（Benchmarks）面板，可查看：
+
+- 历史评测结果的时序趋势图
+- 多模型横向对比雷达图
+- 功耗与温度的热力图分布
+- 单次评测的完整原始数据导出
+
+<Tip>
+建议在每次更新模型版本或调整量化参数后都运行一次基线评测，并将结果保存归档。持续的评测历史将帮助您直观地追踪性能变化趋势。
+</Tip>

@@ -1,0 +1,128 @@
+---
+title: "五分钟运行你的第一个 Agent：连接 MCP 工具"
+sidebarTitle: "第一个 Agent"
+description: "将 MCP 工具服务器连接到 AgentOS，并在五分钟内在你的 Agent Computer 上运行一个实时 Agent 任务。"
+---
+
+本指南将帮助你在五分钟内在 Agent Computer 上运行一个真实的 Agent 任务。你将启用内置的文件系统 MCP 工具、启动一个本地语言模型，通过 CLI 或 Python 提交任务，并实时观看 Agent 流式返回结果。无需云账户、无需 API 密钥、无需互联网连接——一切均在你的硬件上本地运行。
+
+<Note>
+  在开始本指南之前，请先完成[开箱与硬件配置](/en/quickstart/unboxing)。你需要一个有效的 AgentOS Dashboard 会话以及对设备的 SSH 或终端访问权限。
+</Note>
+
+<Steps>
+
+  <Step title="打开 AgentOS Dashboard 并进入工具面板">
+    在浏览器中打开 `http://agentcomputer.local:8080`，并使用管理员开发者账户登录。在左侧边栏中点击**工具**。该面板列出了向 AgentOS 注册的所有 MCP 服务器——包括随设备预装的内置服务器，以及你自行添加的任意自定义服务器。
+  </Step>
+
+  <Step title="启用文件系统 MCP 工具">
+    在工具面板中找到 **Filesystem** 条目。点击该行右侧的切换开关以启用它。几秒钟内，状态指示灯将从灰色变为绿色，表明 AgentOS 已启动 MCP 服务器进程并将其注册至编排调度器。
+
+    <Tip>
+      文件系统 MCP 工具为你的 Agent 提供对硬件沙箱内 `/workspace` 目录的读写访问权限。在没有明确策略授权的情况下，它无法访问沙箱边界之外的路径。
+    </Tip>
+  </Step>
+
+  <Step title="通过 CLI 列出可用模型">
+    在设备上打开终端（通过 SSH，或通过 Dashboard 的内置终端 **工具 → 终端**），运行以下命令：
+
+    ```bash
+    agentctl model list
+    ```
+
+    该命令查询本地模型注册表，并打印所有已下载且可供服务的模型。全新设备至少预装了一个默认模型。你将看到类似如下的输出：
+
+    ```
+    NAME                       SIZE    FORMAT    STATUS
+    qwen2.5-7b-instruct        4.7 GB  GGUF      ready
+    llama-3.1-8b-instruct      4.9 GB  GGUF      ready
+    ```
+  </Step>
+
+  <Step title="启动默认模型服务">
+    启动 `qwen2.5-7b-instruct` 模型，使其准备好接受推理请求：
+
+    ```bash
+    agentctl model serve qwen2.5-7b-instruct
+    ```
+
+    AgentOS 将模型权重加载到 GPU 显存中，并启动推理引擎。你将看到一个进度条显示权重映射过程，随后出现一行确认信息：
+
+    ```
+    ✓ qwen2.5-7b-instruct serving on port 8081 (OpenAI-compatible)
+    ```
+
+    该模型将持续保持加载状态，直到你使用 `agentctl model stop qwen2.5-7b-instruct` 显式停止它，或设备重启。
+  </Step>
+
+  <Step title="提交你的第一个 Agent 任务">
+    模型运行后，文件系统工具也已启用，现在使用 `agentctl` 提交一个任务：
+
+    <CodeGroup>
+
+    ```bash CLI
+    agentctl task run \
+      --model qwen2.5-7b-instruct \
+      --tool filesystem \
+      --prompt "List all Python files in /workspace and summarize each one"
+    ```
+
+    ```python Python SDK
+    from agentcomputer import AgentClient
+
+    client = AgentClient(base_url="http://agentcomputer.local:8080")
+    task = client.tasks.create(
+        model="qwen2.5-7b-instruct",
+        tools=["filesystem"],
+        prompt="List all Python files in /workspace and summarize each one",
+    )
+    for chunk in task.stream():
+        print(chunk.text, end="", flush=True)
+    ```
+
+    </CodeGroup>
+
+    两种方式产生相同的结果：AgentOS 创建一个沙箱化任务，模型规划一系列文件系统工具调用，输出以逐 token 的方式流式返回到你的终端。
+
+    <Note>
+      Python SDK 可通过 `pip install agentcomputer` 安装。它通过 HTTP 直接与 AgentOS 任务 API 通信，除 `base_url` 外无需任何额外配置。
+    </Note>
+  </Step>
+
+  <Step title="观察流式输出">
+    Agent 运行期间，你将实时看到思考过程、工具调用分发和最终响应文本交织流式输出到终端。一次典型的运行输出如下所示：
+
+    ```
+    [tool:filesystem] list_directory("/workspace") → 12 entries
+    [tool:filesystem] read_file("/workspace/ingest.py") → 847 bytes
+    [tool:filesystem] read_file("/workspace/train.py") → 2103 bytes
+    ...
+    Here is a summary of each Python file found in /workspace:
+
+    **ingest.py** — Reads raw CSV data from the `data/` directory, normalises
+    column names, and writes cleaned output to `data/clean/`.
+    ...
+    ```
+
+    工具调用以括号形式标注，让你能够清晰追踪 Agent 在每个步骤中的具体操作。这种透明性是 AgentOS 的核心设计原则——每个行为都是可观测的，而不是隐藏在黑盒 API 调用中。
+  </Step>
+
+  <Step title="在 Dashboard 中查看任务追踪">
+    返回 AgentOS Dashboard，点击左侧边栏中的**任务**。找到你刚刚运行的任务——它将显示在列表顶部，带有绿色的**已完成**标记。
+
+    点击该任务行以打开**追踪视图**。在这里你可以检查：
+
+    - 模型与工具服务器之间的完整消息线程
+    - 每次模型调用的延迟和 token 计数
+    - 每次 MCP 工具调用的精确输入和输出
+    - 为所有已连接收集器自动导出的 OpenTelemetry span
+
+    <Tip>
+      你可以在追踪视图中将任何追踪记录导出为 JSON 文件，用于离线分析或附加到问题报告中。使用追踪视图面板右上角的**导出**按钮即可。
+    </Tip>
+  </Step>
+
+</Steps>
+
+你已成功在 Agent Computer 上运行了第一个 Agent 任务。要深入了解驱动这一切的完整架构，请继续阅读 [AgentOS 架构](/en/quickstart/architecture)。要了解如何将此配置打包以便可重现部署，请参阅 [Blueprint 打包](/en/guides/blueprint)。

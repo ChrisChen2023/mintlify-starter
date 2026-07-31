@@ -1,0 +1,241 @@
+---
+title: "MCP Server Development SDK Reference"
+sidebarTitle: "MCP SDK"
+description: "Python and TypeScript SDK reference for building custom MCP tool servers for AgentOS — MCPServer, tool decorators, resource definitions, and transport options."
+---
+
+The MCP SDK lets you build custom tool servers that plug directly into AgentOS's MCP toolchain. Any tool you expose through an MCP server becomes immediately available to agents running on your Agent Computer — no API gateway, no cloud round-trip. The SDK handles protocol framing, schema generation, and transport negotiation so you can focus on writing the tool logic itself.
+
+## Installation
+
+<CodeGroup>
+```bash pip
+pip install agentcomputer-mcp
+```
+```bash npm
+npm install @agentcomputer/mcp
+```
+</CodeGroup>
+
+---
+
+## Python SDK
+
+### `MCPServer`
+
+Creates a new MCP server instance. Pass metadata that AgentOS uses to display the server in the tool registry.
+
+```python title="Create a server"
+from agentcomputer_mcp import MCPServer
+
+server = MCPServer(
+    name="file-utilities",
+    version="1.0.0",
+    description="File search, diff, and patch utilities for agent workflows."
+)
+```
+
+<ParamField body="name" type="str" required>
+  Unique server name used as the tool namespace in AgentOS (e.g. `"file-utilities"`).
+</ParamField>
+
+<ParamField body="version" type="str" required>
+  Semantic version string (e.g. `"1.0.0"`).
+</ParamField>
+
+<ParamField body="description" type="str">
+  Human-readable description displayed in the AgentOS tool registry.
+</ParamField>
+
+---
+
+### `@server.tool()`
+
+Decorates a function to register it as an MCP tool. The SDK automatically generates the JSON Schema input definition from Python type hints and pulls the tool description from the function's docstring.
+
+```python title="Register a tool"
+@server.tool()
+def search_files(ctx: ToolContext, pattern: str, directory: str = ".") -> list[str]:
+    """Search for files matching a glob pattern in the given directory."""
+    import glob
+    return glob.glob(f"{directory}/{pattern}", recursive=True)
+```
+
+<ParamField body="name" type="str">
+  Override the tool name. Defaults to the function name.
+</ParamField>
+
+<ParamField body="description" type="str">
+  Override the tool description. Defaults to the function's docstring.
+</ParamField>
+
+<ParamField body="input_schema" type="dict">
+  Override the auto-generated JSON Schema for tool inputs. Use only when you need schema constraints (e.g. `enum`, `minimum`) that can't be expressed with type hints alone.
+</ParamField>
+
+---
+
+### `@server.resource()`
+
+Registers a resource endpoint — a URI-addressable data source that agents can read but not invoke as a function call.
+
+```python title="Register a resource"
+@server.resource(uri="file://logs/latest")
+def latest_logs(ctx: ToolContext) -> str:
+    """Returns the most recent 100 lines from the system log."""
+    with open("/var/log/agentcomputer.log") as f:
+        return "".join(f.readlines()[-100:])
+```
+
+---
+
+### `ToolContext`
+
+Every tool and resource handler receives a `ToolContext` as its first argument. Use it to access session metadata and the sandbox environment.
+
+<ResponseField name="ctx.sandbox" type="str">
+  Name of the active sandbox profile for the calling agent session.
+</ResponseField>
+
+<ResponseField name="ctx.session_id" type="str">
+  Unique identifier for the current MCP session.
+</ResponseField>
+
+<ResponseField name="ctx.agent_id" type="str">
+  ID of the agent task that invoked this tool.
+</ResponseField>
+
+<ResponseField name="ctx.metadata" type="dict">
+  Arbitrary key-value metadata attached to the session at creation time.
+</ResponseField>
+
+---
+
+### `server.run(transport)`
+
+Starts the MCP server and begins accepting connections.
+
+<ParamField body="transport" type="str" required>
+  Transport protocol: `"stdio"` (standard I/O, for local subprocess tools), `"sse"` (HTTP Server-Sent Events), or `"websocket"`.
+</ParamField>
+
+---
+
+### Full Python Example
+
+```python title="file_tools_server.py"
+from agentcomputer_mcp import MCPServer, ToolContext
+from agentcomputer_mcp.exceptions import ToolError
+import os, glob, difflib
+
+server = MCPServer(
+    name="file-utilities",
+    version="1.0.0",
+    description="File search, diff, and patch utilities."
+)
+
+@server.tool()
+def search_files(ctx: ToolContext, pattern: str, directory: str = ".") -> list[str]:
+    """Search for files matching a glob pattern."""
+    results = glob.glob(os.path.join(directory, pattern), recursive=True)
+    if not results:
+        raise ToolError(f"No files matched pattern '{pattern}' in '{directory}'")
+    return results
+
+@server.tool()
+def diff_files(ctx: ToolContext, path_a: str, path_b: str) -> str:
+    """Return a unified diff between two files."""
+    try:
+        with open(path_a) as a, open(path_b) as b:
+            lines_a, lines_b = a.readlines(), b.readlines()
+    except FileNotFoundError as e:
+        raise ToolError(f"File not found: {e.filename}")
+    return "".join(difflib.unified_diff(lines_a, lines_b, fromfile=path_a, tofile=path_b))
+
+@server.resource(uri="file://workspace/tree")
+def workspace_tree(ctx: ToolContext) -> str:
+    """Lists the top-level directory structure of the workspace."""
+    entries = os.listdir(".")
+    return "\n".join(sorted(entries))
+
+if __name__ == "__main__":
+    server.run(transport="sse")
+```
+
+---
+
+## TypeScript SDK
+
+### `createServer(options)` → `MCPServer`
+
+```typescript title="Create a server"
+import { createServer, defineTool, defineResource } from "@agentcomputer/mcp";
+
+const server = createServer({
+  name: "file-utilities",
+  version: "1.0.0",
+  description: "File search and diff utilities.",
+});
+```
+
+### `defineTool(options)` → `ToolDefinition`
+
+<ParamField body="name" type="string" required>Tool name.</ParamField>
+<ParamField body="description" type="string" required>Human-readable description shown in the AgentOS tool registry.</ParamField>
+<ParamField body="input" type="object" required>JSON Schema object describing the tool's input parameters.</ParamField>
+<ParamField body="handler" type="function" required>Async function `(ctx, input) => output` that implements the tool.</ParamField>
+
+### `defineResource(options)` → `ResourceDefinition`
+
+<ParamField body="name" type="string" required>Resource name.</ParamField>
+<ParamField body="uri" type="string" required>URI that agents use to address this resource (e.g. `"file://logs/latest"`).</ParamField>
+<ParamField body="handler" type="function" required>Async function `(ctx) => string` that returns the resource content.</ParamField>
+
+### `server.addTool(tool)` / `server.addResource(resource)`
+
+Register a `ToolDefinition` or `ResourceDefinition` with the server after creation.
+
+### `server.start(options)`
+
+<ParamField body="transport" type="string" required>
+  `"stdio"` or `"sse"`.
+</ParamField>
+
+### Full TypeScript Example
+
+```typescript title="fileToolsServer.ts"
+import { createServer, defineTool, ToolError } from "@agentcomputer/mcp";
+import { glob } from "glob";
+import fs from "fs/promises";
+
+const server = createServer({
+  name: "file-utilities",
+  version: "1.0.0",
+  description: "File search and diff utilities.",
+});
+
+const searchTool = defineTool({
+  name: "search_files",
+  description: "Search for files matching a glob pattern.",
+  input: {
+    type: "object",
+    properties: {
+      pattern: { type: "string", description: "Glob pattern" },
+      directory: { type: "string", default: ".", description: "Root directory" },
+    },
+    required: ["pattern"],
+  },
+  handler: async (ctx, { pattern, directory = "." }) => {
+    const results = await glob(`${directory}/${pattern}`, { recursive: true });
+    if (!results.length) throw new ToolError(`No files matched '${pattern}'`);
+    return results;
+  },
+});
+
+server.addTool(searchTool);
+server.start({ transport: "sse" });
+```
+
+<Note>
+  Register your MCP server with AgentOS using `agentctl tool register --name file-utilities --command "node fileToolsServer.js" --transport sse` so agents can discover and call your tools.
+</Note>

@@ -1,0 +1,215 @@
+---
+title: "Agent 任务遥测与思考链追踪指南"
+sidebarTitle: "遥测追踪"
+description: "为 Agent 任务启用思考链追踪，通过 OpenTelemetry 导出 Span，并在 AgentOS 本地 Trace 可视化界面中分析执行过程。"
+---
+
+AgentOS 深度集成 OpenTelemetry 可观测性框架，能够自动捕获 Agent 任务从接收指令、推理规划到工具调用的完整执行链路。所有遥测数据默认仅保存在本机，不会上传至任何云端服务。通过本地 Trace 可视化界面，你可以逐 Span 回放 Agent 的每一步思考过程，快速定位性能瓶颈与异常行为。
+
+## 自动采集的 Span 类型
+
+AgentOS 在不需要任何代码改动的情况下，会自动为以下四类关键操作生成 OpenTelemetry Span：
+
+| Span 名称 | 触发时机 | 核心属性 |
+|-----------|----------|----------|
+| `agent.task` | Agent 接收到新任务时创建，贯穿整个任务生命周期 | `task.id`、`task.status`、`agent.name` |
+| `agent.think` | Agent 进入规划或推理阶段，生成行动方案时 | `think.round`、`think.strategy`、`token.count` |
+| `agent.tool_call` | Agent 调用任意 MCP 工具或外部函数时 | `tool.name`、`tool.input`、`tool.output`、`duration_ms` |
+| `llm.generate` | 向本地推理 API 发起一次模型生成请求时 | `model.name`、`prompt.tokens`、`completion.tokens`、`latency_ms` |
+
+<Note>
+  `agent.think` 与 `llm.generate` Span 默认记录完整的输入输出内容（含提示词与模型回复）。如需出于隐私考虑裁剪内容，请参阅下方"数据保留与隐私"章节。
+</Note>
+
+## 本地 Trace 可视化界面
+
+AgentOS 内置基于 Jaeger 的本地 Trace 查看器，开箱即用，无需额外部署。
+
+<Steps>
+  <Step title="启用遥测服务">
+    ```bash
+    # 检查遥测服务状态
+    agentctl telemetry status
+
+    # 若服务未运行，执行以下命令启动
+    agentctl telemetry start
+    ```
+  </Step>
+
+  <Step title="打开可视化界面">
+    在浏览器中访问本地 Trace 界面：
+
+    ```
+    http://agentcomputer.local:16686
+    ```
+
+    在界面顶部的服务下拉菜单中选择 `agentos`，即可按任务 ID 或时间范围筛选 Trace。
+  </Step>
+
+  <Step title="查看指定任务的追踪记录">
+    ```bash
+    # 列出最近 20 条任务的 Trace 摘要
+    agentctl telemetry traces --limit 20
+
+    # 查看特定任务的完整 Span 树
+    agentctl telemetry show --task-id <TASK_ID>
+
+    # 以 JSON 格式导出 Trace 数据
+    agentctl telemetry export --task-id <TASK_ID> --format json > trace.json
+    ```
+  </Step>
+</Steps>
+
+## OpenTelemetry 导出配置
+
+如需将遥测数据同步导出至外部可观测性平台（如 Grafana Tempo、Honeycomb 或企业内部 Collector），通过 `telemetry.yaml` 配置导出管道：
+
+<CodeGroup>
+  ```yaml telemetry.yaml
+  # telemetry.yaml
+  # AgentOS 遥测导出配置
+
+  version: "1"
+
+  collector:
+    # 本地内置 Collector 监听地址（接收 AgentOS 上报的 Span）
+    endpoint: "localhost:4317"
+    protocol: grpc
+
+  exporters:
+    # 导出至外部 OTLP 兼容后端（可选）
+    otlp:
+      enabled: true
+      endpoint: "https://otel.your-company.internal:4317"
+      headers:
+        Authorization: "Bearer ${OTEL_EXPORT_TOKEN}"  # 从环境变量读取密钥
+      tls:
+        insecure: false
+
+    # 同时保留本地 Jaeger 存储（用于本机界面查看）
+    jaeger:
+      enabled: true
+      storage_path: "/var/lib/agentos/traces"
+
+  sampling:
+    # 采样策略：always_on / probabilistic / rate_limiting
+    strategy: always_on
+    # 若使用概率采样，设置保留比例（0.0 ~ 1.0）
+    # rate: 0.5
+
+  spans:
+    # 控制各 Span 类型的内容记录粒度
+    agent.think:
+      record_input: true        # 记录思考链输入（提示词）
+      record_output: true       # 记录思考链输出（规划结果）
+    llm.generate:
+      record_input: false       # 出于隐私考虑，不记录完整提示词
+      record_output: false
+    agent.tool_call:
+      record_input: true
+      record_output: true
+      max_output_bytes: 4096    # 裁剪超长工具输出，避免 Span 体积过大
+  ```
+
+  ```bash 应用配置
+  # 应用新的遥测配置并重启 Collector
+  agentctl telemetry apply --config ./telemetry.yaml
+
+  # 验证导出管道连通性
+  agentctl telemetry ping --exporter otlp
+  ```
+</CodeGroup>
+
+## 自定义思考链埋点
+
+对于通过 Python SDK 开发的自定义 Agent，可使用 AgentOS 提供的 Tracer 接口在任意位置插入自定义 Span，记录更细粒度的推理步骤：
+
+<CodeGroup>
+  ```python custom_tracer.py
+  from agentos.telemetry import get_tracer
+
+  # 获取与当前任务绑定的 Tracer 实例
+  tracer = get_tracer("my-custom-agent")
+
+  def analyze_code(file_path: str) -> dict:
+      # 创建自定义 Span，追踪代码分析子步骤
+      with tracer.start_span("custom.analyze_code") as span:
+          # 为 Span 附加业务属性，方便后续筛选
+          span.set_attribute("file.path", file_path)
+          span.set_attribute("analysis.type", "security_scan")
+
+          result = run_security_scan(file_path)
+
+          # 记录分析结果摘要（避免写入敏感内容）
+          span.set_attribute("issues.count", len(result["issues"]))
+          span.set_attribute("risk.level", result["risk_level"])
+
+          # 若出现异常，将错误信息记录到 Span
+          if result["error"]:
+              span.record_exception(result["error"])
+              span.set_status("ERROR")
+
+          return result
+
+  def run_agent_task(task_input: dict):
+      # 顶层 Span 会自动由 AgentOS 创建（agent.task）
+      # 此处创建子 Span 追踪自定义业务逻辑
+      with tracer.start_span("custom.planning") as span:
+          span.set_attribute("input.files", len(task_input["files"]))
+          plan = build_execution_plan(task_input)
+          span.set_attribute("plan.steps", len(plan))
+
+      for file in task_input["files"]:
+          analyze_code(file)
+  ```
+
+  ```python 异步埋点示例
+  import asyncio
+  from agentos.telemetry import get_tracer
+
+  tracer = get_tracer("async-agent")
+
+  async def fetch_and_summarize(url: str) -> str:
+      # 异步 Span 同样支持 async with 语法
+      async with tracer.start_async_span("custom.fetch") as span:
+          span.set_attribute("request.url", url)
+          content = await async_fetch(url)
+          span.set_attribute("response.bytes", len(content))
+
+      async with tracer.start_async_span("custom.summarize") as span:
+          summary = await async_summarize(content)
+          span.set_attribute("summary.length", len(summary))
+          return summary
+  ```
+</CodeGroup>
+
+<Tip>
+  自定义 Span 会自动挂载到当前 `agent.task` Span 的子节点下，在 Trace 界面中呈现为完整的层级瀑布图，无需手动传递 Context。
+</Tip>
+
+## 数据保留与隐私
+
+AgentOS 的全部遥测数据**默认存储在本机**，路径为 `/var/lib/agentos/traces`，不会自动上传至任何外部服务。
+
+<Steps>
+  <Step title="配置数据保留周期">
+    ```bash
+    # 查看当前保留策略
+    agentctl telemetry retention get
+
+    # 设置保留天数（默认 30 天，超期数据自动清除）
+    agentctl telemetry retention set --days 7
+
+    # 立即清除所有历史 Trace 数据
+    agentctl telemetry purge --confirm
+    ```
+  </Step>
+
+  <Step title="关闭敏感内容记录">
+    在 `telemetry.yaml` 中将 `llm.generate` 的 `record_input` 与 `record_output` 均设为 `false`，即可在保留性能指标的同时，避免将提示词与模型回复写入 Trace 存储。
+  </Step>
+</Steps>
+
+<Tip>
+  若需完全禁用遥测，执行 `agentctl telemetry stop --disable` 即可关闭所有 Span 采集。重新启用时执行 `agentctl telemetry start`。
+</Tip>

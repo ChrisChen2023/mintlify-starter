@@ -1,0 +1,158 @@
+---
+title: "Import, Quantize & Serve Models on Agent Computer"
+sidebarTitle: "Model Guide"
+description: "Import open-weight models from HuggingFace, convert GGUF or AWQ formats, tune KV cache, and run LoRA fine-tuning directly on your Agent Computer."
+---
+
+Agent Computer can serve any open-weight model that fits within the VRAM budget of its local GPU or NPU — no cloud API required. The `agentctl model` command group covers the full lifecycle: importing from HuggingFace Hub or local files, configuring context length and KV-cache quantization, running LoRA fine-tuning jobs on-device, and exposing the finished model through the OpenAI-compatible Inference API. Work through this guide to go from a raw model checkpoint to a running inference endpoint in minutes.
+
+## Importing a Model
+
+Agent Computer accepts models from three sources. Choose the path that matches where your checkpoint lives.
+
+<Steps>
+  <Step title="Import from HuggingFace Hub">
+    Pull any public (or private, with a token) HuggingFace repo directly onto the device. The runtime auto-detects format and quantization from the repo metadata.
+
+    ```bash
+    agentctl model import --source hf --repo Qwen/Qwen2.5-7B-Instruct
+    ```
+  </Step>
+
+  <Step title="Import a local GGUF file">
+    If you already have a GGUF checkpoint on disk, point the importer at it and give the model a local name.
+
+    ```bash
+    agentctl model import --source file \
+      --path /path/to/model.gguf \
+      --name my-model
+    ```
+  </Step>
+
+  <Step title="Import an AWQ-quantized model">
+    For AWQ repos on HuggingFace, pass `--quant awq` so the runtime uses the correct inference kernel path.
+
+    ```bash
+    agentctl model import --source hf \
+      --repo TheBloke/Mistral-7B-Instruct-v0.2-AWQ \
+      --quant awq
+    ```
+  </Step>
+
+  <Step title="Verify the import">
+    List all locally available models to confirm the import completed and check VRAM requirements.
+
+    ```bash
+    agentctl model list
+    ```
+
+    ```text Sample output
+    NAME                              FORMAT   QUANT    VRAM_GB   STATUS
+    qwen2.5-7b-instruct               safetensors  bf16   14.2     ready
+    my-model                          gguf     q4_K_M   4.1      ready
+    mistral-7b-instruct-v0.2-awq      safetensors  awq    4.8      ready
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  For private HuggingFace repos, set your token first with `agentctl config set hf_token <YOUR_TOKEN>`. The token is stored in the device keychain and never leaves the device.
+</Tip>
+
+## VRAM & KV Cache Tuning
+
+Context length and KV-cache precision are the two biggest levers for fitting a model into your available VRAM. Longer contexts store more of the conversation in GPU memory; lower-precision KV caches trade a small quality delta for a meaningful memory saving.
+
+```bash
+agentctl model configure qwen2.5-7b-instruct \
+  --ctx-length 32768 \
+  --kv-cache-type q8_0 \
+  --gpu-layers 35
+```
+
+| `--ctx-length` | Approx. VRAM (7B, bf16 weights, q8_0 KV) |
+|---|---|
+| 4 096 | ~5.5 GB |
+| 8 192 | ~6.4 GB |
+| 16 384 | ~8.1 GB |
+| 32 768 | ~11.6 GB |
+| 65 536 | ~18.8 GB |
+
+<Warning>
+  Requesting a context length that pushes total VRAM usage above your device's physical limit will cause the inference server to crash at runtime, not at configuration time. Always cross-check your target context against `agentctl device info --vram` before applying changes.
+</Warning>
+
+Setting `--gpu-layers` controls how many transformer layers are offloaded to GPU; layers that don't fit run on CPU and will reduce throughput noticeably. Start with `--gpu-layers -1` (all layers on GPU) and reduce only if you see out-of-memory errors.
+
+## Local LoRA Fine-tuning
+
+You can run a supervised LoRA fine-tuning job entirely on-device using the `agentctl model finetune` command. This is useful for adapting a base model to a narrow domain — code review, internal documentation Q&A, a specific tool-calling style — without sending your training data to a remote server.
+
+<Steps>
+  <Step title="Prepare a training config">
+    Write a YAML config that declares the base model, dataset path and format, LoRA hyperparameters, and output location.
+
+    ```yaml lora-config.yaml
+    base_model: qwen2.5-7b-instruct
+    job_name: code-review-lora
+    dataset:
+      path: /workspace/datasets/code-reviews.jsonl
+      format: alpaca
+    lora:
+      r: 16
+      alpha: 32
+      target_modules: ["q_proj", "v_proj"]
+    training:
+      epochs: 3
+      learning_rate: 2e-4
+      batch_size: 4
+    output: /workspace/models/code-review-lora
+    ```
+  </Step>
+
+  <Step title="Start the fine-tuning job">
+    Pass the config to `agentctl model finetune`. The job runs in the background and streams logs to `~/.agentcomputer/finetune/<job_name>/train.log`.
+
+    ```bash
+    agentctl model finetune --config lora-config.yaml
+    ```
+  </Step>
+
+  <Step title="Monitor progress">
+    Poll job status and live loss metrics from the CLI.
+
+    ```bash
+    agentctl model finetune status code-review-lora
+    ```
+
+    ```text Sample output
+    Job:       code-review-lora
+    Status:    running
+    Epoch:     2 / 3
+    Step:      420 / 630
+    Loss:      0.312
+    ETA:       ~18 min
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  The Alpaca dataset format expects JSONL with `instruction`, `input`, and `output` fields. Run `agentctl dataset validate --path /workspace/datasets/code-reviews.jsonl --format alpaca` before starting a job to catch schema errors early.
+</Tip>
+
+## Serving a Model
+
+Once a model is imported (and optionally fine-tuned), serve it through the on-device OpenAI-compatible Inference API with a single command.
+
+```bash
+# Start serving
+agentctl model serve qwen2.5-7b-instruct
+
+# Check which models are currently serving
+agentctl model list --serving
+
+# Stop a running model
+agentctl model serve qwen2.5-7b-instruct --stop
+```
+
+The served model is immediately available at `http://localhost:11434/v1` using the standard OpenAI `chat/completions` and `completions` endpoints. Any agent task, MCP tool, or external client that speaks OpenAI-compatible HTTP can use it without any additional configuration.

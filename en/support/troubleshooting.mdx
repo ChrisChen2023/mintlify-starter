@@ -1,0 +1,193 @@
+---
+title: "Troubleshooting & FAQ for Agent Computer"
+sidebarTitle: "Troubleshooting"
+description: "Fix common Agent Computer problems: device not found on network, model load failures, task errors, sandbox permission issues, and performance bottlenecks."
+---
+
+If your Agent Computer is behaving unexpectedly, the sections below cover the most common problems and their solutions. Work through the relevant accordion item step by step — most issues resolve in under two minutes. If a problem persists after following the steps, run `agentctl debug dump` to collect a full diagnostic bundle and include it when you open a support ticket.
+
+```bash Collect a diagnostic bundle
+agentctl debug dump --output ~/agentcomputer-debug-$(date +%Y%m%d).tar.gz
+```
+
+---
+
+<AccordionGroup>
+  <Accordion title="Device not accessible at agentcomputer.local">
+    Agent Computer advertises itself on your local network using mDNS (Bonjour/Avahi). If `agentcomputer.local` does not resolve, work through these steps:
+
+    1. **Confirm the device is powered on** — the status LED on the front panel should be solid white during normal operation. A slow pulse indicates the device is still booting.
+    2. **Check mDNS is not blocked** — some corporate Wi-Fi networks or router firmware blocks mDNS traffic (UDP port 5353). Try connecting your laptop via Ethernet directly to the same switch as Agent Computer.
+    3. **Try the IP address directly** — find the device's IP by checking your router's DHCP lease table, then connect directly:
+       ```bash Connect by IP
+       agentctl --host 192.168.1.42 system status
+       ```
+    4. **Check your firewall** — on macOS, go to **System Settings → Network → Firewall** and ensure incoming connections are allowed. On Linux, check `ufw status` or `iptables -L`.
+    5. **Restart mDNS on the device** — if you have SSH access, run `sudo systemctl restart avahi-daemon` on the device.
+  </Accordion>
+
+  <Accordion title="Model fails to load (out of memory)">
+    If `agentctl model load` fails with an out-of-memory error, or the model process exits immediately after loading, your VRAM budget is likely exceeded.
+
+    1. **Check current VRAM usage:**
+       ```bash Check VRAM usage
+       agentctl system status --format table
+       ```
+    2. **Unload models you are not actively using:**
+       ```bash Unload a model
+       agentctl model unload <model-id>
+       ```
+    3. **Reduce context length** — a 32k context uses roughly 2× the KV cache memory of a 16k context. Edit the model config:
+       ```bash Set context length
+       agentctl model config set <model-id> ctx_length 8192
+       ```
+    4. **Use more aggressive quantization** — switch from `f16` to `q8_0` or `q4_0`:
+       ```bash Change quantization
+       agentctl model config set <model-id> kv_cache_quant q4_0
+       ```
+    5. **Use a smaller model variant** — if you are loading a 13B model and VRAM is tight, try the 7B variant first to confirm the workflow, then scale up.
+  </Accordion>
+
+  <Accordion title="Task stuck in 'pending' state">
+    A task stays in `pending` when the task dispatcher cannot find an available model to run it, or when the task queue is paused.
+
+    1. **Confirm at least one model is loaded and serving:**
+       ```bash List loaded models
+       agentctl model list --status serving
+       ```
+       If no models are listed as `serving`, load the required model:
+       ```bash Load a model
+       agentctl model load agentcomputer/mistral-7b-q4
+       ```
+    2. **Check the task queue is not paused:**
+       ```bash Check queue status
+       agentctl task queue status
+       ```
+       If the queue is paused, resume it:
+       ```bash Resume the task queue
+       agentctl task queue resume
+       ```
+    3. **Check for a model mismatch** — the task may have been submitted with a specific `model` parameter that does not match any loaded model. Inspect the task:
+       ```bash Inspect a task
+       agentctl task show <task-id>
+       ```
+    4. **Restart the AgentOS dispatcher** if the queue appears stuck with no obvious cause:
+       ```bash Restart dispatcher
+       sudo systemctl restart agentOS-dispatcher
+       ```
+  </Accordion>
+
+  <Accordion title="MCP tool not found / tool call fails">
+    If an agent reports that a tool is not found, or a tool call returns an error immediately, the MCP server process may not be running or may not be registered correctly.
+
+    1. **List all registered tools and their status:**
+       ```bash List registered tools
+       agentctl tool list
+       ```
+       Look for your tool in the output. The `STATUS` column should read `running`.
+    2. **Start a stopped tool server:**
+       ```bash Start a tool server
+       agentctl tool start <tool-name>
+       ```
+    3. **Check tool server logs for errors:**
+       ```bash Stream tool logs
+       agentctl tool logs <tool-name> --tail 50
+       ```
+    4. **Re-register the tool** if it does not appear in `agentctl tool list` at all — the registration may not have persisted across a reboot:
+       ```bash Re-register a tool
+       agentctl tool register --name <tool-name> --cmd "python server.py"
+       ```
+    5. **Verify the tool name matches exactly** — tool names are case-sensitive. The name used in the blueprint YAML `tools[].name` must match the name given at registration time.
+  </Accordion>
+
+  <Accordion title="Sandbox blocking expected network calls">
+    If your agent's tool calls are failing with network permission errors, the sandbox profile may be blocking the required outbound host.
+
+    1. **Check the active sandbox profile for your task:**
+       ```bash Show task sandbox profile
+       agentctl task show <task-id> --field sandbox
+       ```
+    2. **Review the `allowed_hosts` list** in your blueprint YAML or sandbox profile. In AgentOS v1.2.0+, the key is `network.allowed_hosts` (not `network.whitelist`):
+       ```yaml Sandbox profile snippet
+       sandbox:
+         network:
+           mode: filtered
+           allowed_hosts:
+             - api.github.com
+             - your-api.example.com
+       ```
+    3. **Add the missing host** to `allowed_hosts` and reload the blueprint:
+       ```bash Reload blueprint configuration
+       agentctl blueprint configure <name> --reload
+       ```
+    4. **Switch to `mode: open` temporarily** while debugging — this disables all outbound filtering. **Do not use `open` mode in production.**
+  </Accordion>
+
+  <Accordion title="agentctl: connection refused">
+    `agentctl` communicates with AgentOS over a local gRPC socket. A "connection refused" error means the service is not running or `agentctl` is pointed at the wrong address.
+
+    1. **Check the AgentOS service is running on the device:**
+       ```bash Check service status
+       sudo systemctl status agentOS
+       ```
+       If the service is stopped, start it:
+       ```bash Start AgentOS
+       sudo systemctl start agentOS
+       ```
+    2. **Check the `--host` flag** — if you are connecting to a remote device, ensure you are using the correct hostname or IP:
+       ```bash Specify host explicitly
+       agentctl --host agentcomputer.local system status
+       agentctl --host 192.168.1.42 system status
+       ```
+    3. **Check the port** — the default AgentOS API port is `7700`. If you have changed this in your device configuration, pass it explicitly:
+       ```bash Specify a custom port
+       agentctl --host agentcomputer.local:7701 system status
+       ```
+    4. **Verify your `agentctl` config file** at `~/.config/agentctl/config.yaml` on your workstation — an outdated `host` entry from a previous device may be overriding command-line flags.
+  </Accordion>
+
+  <Accordion title="Benchmark shows unexpectedly low throughput">
+    If `agentctl benchmark run` reports tokens/sec significantly below the rated specification for your model and hardware tier, the most common causes are thermal throttling and VRAM contention.
+
+    1. **Check GPU temperature and throttling status:**
+       ```bash Check GPU thermals
+       agentctl system status --metrics gpu
+       ```
+       If the GPU temperature exceeds 83 °C, the inference engine will throttle clock speeds. Ensure the device has adequate airflow — do not place it in an enclosed cabinet.
+    2. **Ensure no other models are loaded** — multiple loaded models share VRAM and memory bandwidth:
+       ```bash List all loaded models
+       agentctl model list
+       ```
+       Unload any models not needed for the benchmark:
+       ```bash Unload unused models
+       agentctl model unload <model-id>
+       ```
+    3. **Wait for the device to cool down** — if the device has been running a long inference job, let it idle for 2–3 minutes before re-running the benchmark.
+    4. **Check for background tasks** — a running blueprint or queued tasks can steal CPU and memory bandwidth from the benchmark:
+       ```bash Check running tasks
+       agentctl task list --status running
+       ```
+  </Accordion>
+
+  <Accordion title="Blueprint signature verification fails">
+    Every blueprint in the official registry is signed with the Agent Computer developer key. Signature verification protects you from tampered packages. If verification fails, do not proceed with installation.
+
+    1. **Re-download the blueprint** — the local cache may be corrupted:
+       ```bash Force re-download
+       agentctl blueprint install agentcomputer/<name> --force-refresh
+       ```
+    2. **Check that the Agent Computer developer key is installed:**
+       ```bash List trusted keys
+       agentctl trust list
+       ```
+       If the `agentcomputer-registry` key is missing, reinstall it:
+       ```bash Install the developer key
+       agentctl trust add agentcomputer-registry
+       ```
+    3. **Check your system clock** — signature verification includes a timestamp check. If your device clock is significantly out of sync, verification will fail. Sync your clock:
+       ```bash Sync system time
+       sudo timedatectl set-ntp true
+       ```
+    4. **Contact support** if the issue persists after the steps above — a key rotation may be in progress. Include the output of `agentctl debug dump` in your report.
+  </Accordion>
+</AccordionGroup>

@@ -1,0 +1,52 @@
+---
+title: "Agent Computer Blueprint Gallery Overview"
+sidebarTitle: "Gallery"
+description: "Explore official Agent Computer blueprints and MCP tool examples — ready-to-install Agent workflows and minimal tool server templates for common use cases."
+---
+
+Blueprints are self-contained Agent workflow packages that bundle an LLM configuration, MCP tool wiring, sandbox profile, environment variables, and a cron schedule into a single versioned YAML file. You install one command, fill in a handful of variables, and your agent is running — no glue code required. The official Agent Computer blueprint registry hosts production-tested workflows built and signed by the Agent Computer team, so you can trust them straight out of the box.
+
+Every blueprint in the registry is open-source, meaning you can fork and adapt any of them to your own requirements after installation. Blueprints are versioned alongside AgentOS, so `agentctl` always installs a release that is compatible with the firmware running on your device.
+
+## Install any blueprint
+
+Install any blueprint from the official registry with a single command:
+
+```bash Install a blueprint
+agentctl blueprint install agentcomputer/<name>
+```
+
+After installation, configure required variables with `agentctl blueprint configure <name>`, then start the agent with `agentctl blueprint run <name>`.
+
+## Official blueprints
+
+<CardGroup cols={2}>
+  <Card title="Code Review Agent" icon="code-pull-request" href="/en/blueprints/code-review-agent">
+    Automatically review GitHub pull requests for security issues, logic errors, and style violations — 24/7, powered by a local LLM.
+  </Card>
+  <Card title="Report Agent" icon="chart-bar" href="/en/blueprints/report-agent">
+    Read data from CSV files, JSON feeds, or a database and generate structured markdown or PDF reports on a configurable schedule.
+  </Card>
+  <Card title="MCP Server Gallery" icon="wrench" href="/en/blueprints/mcp-gallery">
+    Browse copy-paste minimal MCP server examples in Python and TypeScript for filesystem, GitHub, web search, database, and HTTP tools.
+  </Card>
+</CardGroup>
+
+## What a blueprint contains
+
+Each blueprint YAML declares four top-level sections:
+
+| Section | Purpose |
+|---|---|
+| `model` | Which on-device model to use and inference parameters |
+| `tools` | MCP tool servers to attach and their configuration |
+| `sandbox` | Hardware/software sandbox profile (network mode, resource limits) |
+| `schedule` | Optional cron expression for continuous/periodic execution |
+
+You can inspect the full contents of any installed blueprint at any time:
+
+```bash Inspect an installed blueprint
+agentctl blueprint show code-review-agent
+```
+
+Browse the full registry and community-contributed blueprints at **agentcomputer.dev/blueprints**.

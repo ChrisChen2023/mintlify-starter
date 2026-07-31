@@ -1,0 +1,325 @@
+---
+title: "AgentOS REST API: System, Tasks & Sandbox Control"
+sidebarTitle: "AgentOS API"
+description: "Complete REST API reference for AgentOS — manage agents, tasks, models, sandbox sessions, and system resources over HTTP on your Agent Computer."
+---
+
+The AgentOS REST API gives you programmatic control over every major subsystem on your Agent Computer — from spawning and monitoring agent tasks to managing on-device models, configuring sandbox profiles, and querying hardware health. All endpoints are served locally at `http://agentcomputer.local:8080` and follow standard REST conventions with JSON request and response bodies.
+
+## Authentication
+
+Every request must include a valid API key in the `Authorization` header. You can generate and rotate keys from the **AgentOS Dashboard → Settings → API Keys** panel.
+
+```http
+Authorization: Bearer <api_key>
+```
+
+<Note>
+  The Inference API (port 8081) does not require authentication by default. Only the AgentOS API (port 8080) enforces API key auth.
+</Note>
+
+**Base URL:** `http://agentcomputer.local:8080`
+
+---
+
+## Tasks
+
+Tasks are the core unit of work in AgentOS. Each task represents a single agent run: a model, a prompt, an optional set of tools, and an optional sandbox profile. Tasks are asynchronous by default — you create one, then poll or stream for results.
+
+### Create a Task
+
+<CodeGroup>
+```http title="Request"
+POST /v1/tasks
+```
+```bash title="curl"
+curl -X POST http://agentcomputer.local:8080/v1/tasks \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "qwen2.5-7b-instruct",
+    "prompt": "Summarize the README.md file in this repo",
+    "tools": ["filesystem"],
+    "sandbox": "default",
+    "stream": false,
+    "max_steps": 20
+  }'
+```
+</CodeGroup>
+
+**Request body**
+
+<ParamField body="model" type="string" required>
+  The model ID to use for this task. Must match a currently-served model. Use `GET /v1/models` to list available IDs.
+</ParamField>
+
+<ParamField body="prompt" type="string" required>
+  The user prompt or task instruction for the agent.
+</ParamField>
+
+<ParamField body="tools" type="string[]">
+  Array of tool names to make available to the agent (e.g. `["filesystem", "github", "browser"]`). Omit to run without tools.
+</ParamField>
+
+<ParamField body="sandbox" type="string">
+  Name of the sandbox profile to apply. Defaults to the `"default"` profile if omitted.
+</ParamField>
+
+<ParamField body="stream" type="boolean" default="false">
+  When `true`, the response is a Server-Sent Events stream rather than a JSON object. See [Stream Task Output](#stream-task-output).
+</ParamField>
+
+<ParamField body="max_steps" type="integer" default="20">
+  Maximum number of agentic steps before the task is forcibly stopped. Increase for complex multi-step workflows.
+</ParamField>
+
+**Response**
+
+<ResponseField name="task_id" type="string">
+  Unique identifier for the created task (e.g. `tsk_01j9x...`).
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Initial task status. Always `"pending"` immediately after creation.
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  ISO 8601 timestamp of task creation.
+</ResponseField>
+
+---
+
+### Get Task Status
+
+```http
+GET /v1/tasks/{task_id}
+```
+
+Poll this endpoint to check the current state of a task. Once `status` is `"completed"` or `"failed"`, the `result` field is populated.
+
+<ParamField path="task_id" type="string" required>
+  The task ID returned by `POST /v1/tasks`.
+</ParamField>
+
+**Response**
+
+<ResponseField name="task_id" type="string">
+  The task's unique identifier.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Current task status: `pending` | `running` | `completed` | `failed`.
+</ResponseField>
+
+<ResponseField name="result" type="string">
+  The agent's final output. Populated only when `status` is `"completed"`.
+</ResponseField>
+
+<ResponseField name="steps" type="array">
+  Ordered list of completed agentic steps, each containing `step_id`, `type`, `input`, and `output` fields.
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  ISO 8601 timestamp of task creation.
+</ResponseField>
+
+<ResponseField name="completed_at" type="string">
+  ISO 8601 timestamp of task completion or failure. `null` while the task is still running.
+</ResponseField>
+
+---
+
+### Stream Task Output
+
+```http
+GET /v1/tasks/{task_id}/stream
+```
+
+Opens a [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) connection and pushes incremental output as the agent runs. Each SSE event carries a JSON payload.
+
+<ParamField path="task_id" type="string" required>
+  The task ID to stream output for.
+</ParamField>
+
+**SSE event payload fields**
+
+<ResponseField name="type" type="string">
+  Event type: `"text"` (model output), `"step_start"`, `"step_end"`, or `"done"`.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  Incremental text content. Present when `type` is `"text"`.
+</ResponseField>
+
+<ResponseField name="step_id" type="string">
+  Identifies which agentic step this event belongs to.
+</ResponseField>
+
+```bash title="curl SSE stream"
+curl -N http://agentcomputer.local:8080/v1/tasks/tsk_01j9x/stream \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+
+# data: {"type":"step_start","step_id":"step_1"}
+# data: {"type":"text","text":"Reading README.md...","step_id":"step_1"}
+# data: {"type":"step_end","step_id":"step_1"}
+# data: {"type":"done"}
+```
+
+---
+
+### Cancel a Task
+
+```http
+DELETE /v1/tasks/{task_id}
+```
+
+Immediately stops a `pending` or `running` task. Returns `204 No Content` on success.
+
+<ParamField path="task_id" type="string" required>
+  The task ID to cancel.
+</ParamField>
+
+---
+
+## Models
+
+### List Available Models
+
+```http
+GET /v1/models
+```
+
+Returns all models imported on the device, along with their current serving status.
+
+### Start Serving a Model
+
+```http
+POST /v1/models/{model_id}/serve
+```
+
+Loads the specified model into GPU memory and makes it available for inference. This may take 10–60 seconds depending on model size.
+
+### Stop Serving a Model
+
+```http
+DELETE /v1/models/{model_id}/serve
+```
+
+Unloads the model from GPU memory. In-flight tasks using this model will be allowed to complete before the model is unloaded.
+
+---
+
+## Sandbox
+
+### List Sandbox Profiles
+
+```http
+GET /v1/sandbox
+```
+
+Returns all configured sandbox profiles, including the built-in `default` profile.
+
+### Create a Sandbox Profile
+
+```http
+POST /v1/sandbox
+```
+
+Creates a new sandbox profile. See the [Sandbox Guide](/en/guides/sandbox) for the full profile schema.
+
+### Delete a Sandbox Profile
+
+```http
+DELETE /v1/sandbox/{profile_id}
+```
+
+Permanently removes a sandbox profile. Tasks actively using the profile will continue to run under it until they complete.
+
+---
+
+## System
+
+### Device Status
+
+```http
+GET /v1/system/status
+```
+
+Returns a real-time snapshot of hardware and OS health.
+
+<ResponseField name="gpu_temp_celsius" type="number">
+  Current GPU temperature in degrees Celsius.
+</ResponseField>
+
+<ResponseField name="memory_used_gb" type="number">
+  System RAM currently in use (GB).
+</ResponseField>
+
+<ResponseField name="memory_total_gb" type="number">
+  Total system RAM available (GB).
+</ResponseField>
+
+<ResponseField name="uptime_seconds" type="integer">
+  Seconds since the last AgentOS restart.
+</ResponseField>
+
+<ResponseField name="active_tasks" type="integer">
+  Number of currently running tasks.
+</ResponseField>
+
+### Version Info
+
+```http
+GET /v1/system/version
+```
+
+Returns the installed AgentOS version, build hash, and firmware revision.
+
+---
+
+## End-to-End Example
+
+The most common pattern is to create a task, then poll until it completes.
+
+<CodeGroup>
+```bash title="Create task"
+curl -X POST http://agentcomputer.local:8080/v1/tasks \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "qwen2.5-7b-instruct",
+    "prompt": "List all TODO comments in the codebase",
+    "tools": ["filesystem"],
+    "max_steps": 10
+  }'
+# {"task_id":"tsk_01j9xABC","status":"pending","created_at":"2025-01-15T10:30:00Z"}
+```
+```bash title="Poll status"
+curl http://agentcomputer.local:8080/v1/tasks/tsk_01j9xABC \
+  -H "Authorization: Bearer $AGENTCOMPUTER_API_KEY"
+# {"task_id":"tsk_01j9xABC","status":"completed","result":"Found 3 TODOs: ...","steps":[...],"created_at":"...","completed_at":"..."}
+```
+</CodeGroup>
+
+---
+
+## Error Responses
+
+All errors follow a consistent envelope format:
+
+```json title="Error response body"
+{
+  "error": {
+    "code": "task_not_found",
+    "message": "No task with ID tsk_01j9xABC exists.",
+    "details": {}
+  }
+}
+```
+
+| HTTP Status | Code | Meaning |
+|---|---|---|
+| `401` | `invalid_api_key` | The API key is missing, expired, or revoked. |
+| `404` | `task_not_found` | The requested task ID does not exist. |
+| `429` | `too_many_tasks` | The concurrent task limit has been reached. Cancel or wait for a running task to finish. |
+| `503` | `model_not_loaded` | The requested model is not currently being served. Call `POST /v1/models/{model_id}/serve` first. |

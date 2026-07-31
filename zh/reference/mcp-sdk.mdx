@@ -1,0 +1,261 @@
+---
+title: "MCP Server 开发 SDK 参考手册"
+sidebarTitle: "MCP SDK"
+description: "Python 与 TypeScript MCP Server SDK 参考，包含 MCPServer、工具装饰器、资源定义与传输协议配置说明。"
+---
+
+Model Context Protocol（MCP）是 Agent Computer 用于扩展 Agent 能力的标准工具接口协议。通过 MCP SDK，您可以使用 Python 或 TypeScript 快速构建自定义工具服务器，让 Agent 调用文件系统、数据库、外部 API 等任意能力，并将其与 AgentOS 无缝集成。
+
+## 安装
+
+<CodeGroup>
+
+```bash title="Python"
+pip install mcp-sdk
+```
+
+```bash title="TypeScript / Node.js"
+npm install @agentcomputer/mcp-sdk
+```
+
+</CodeGroup>
+
+---
+
+## Python SDK
+
+### MCPServer
+
+`MCPServer` 是 MCP 服务器的核心类，负责注册工具、处理协议握手与管理客户端连接生命周期。
+
+<ParamField body="name" type="str" required>
+  服务器名称，将在 AgentOS 工具列表中展示，建议使用英文小写加连字符格式，例如 `my-data-tools`。
+</ParamField>
+
+<ParamField body="version" type="str" default="1.0.0">
+  服务器版本号，遵循语义化版本规范（SemVer）。
+</ParamField>
+
+<ParamField body="description" type="str">
+  服务器功能描述，帮助 Agent 理解该工具集的用途与适用场景。
+</ParamField>
+
+---
+
+### @tool 装饰器
+
+使用 `@server.tool()` 装饰器将普通 Python 函数注册为 MCP 工具，装饰器会自动从函数签名与 docstring 中提取工具描述信息。
+
+<ParamField body="name" type="str">
+  工具名称，Agent 调用时使用此名称。默认使用被装饰函数的名称。
+</ParamField>
+
+<ParamField body="description" type="str">
+  工具用途描述，帮助 Agent 判断何时应调用此工具。
+</ParamField>
+
+---
+
+### ToolContext
+
+`ToolContext` 对象在工具函数执行时由框架注入，提供对日志、进度上报与资源访问等运行时能力的访问接口。
+
+```python title="mcp_server_example.py"
+from mcp_sdk import MCPServer, ToolContext
+from mcp_sdk.types import TextContent, ImageContent
+import json
+import os
+
+# 初始化 MCP 服务器
+server = MCPServer(
+    name="data-analysis-tools",
+    version="1.0.0",
+    description="提供数据读取、统计分析与可视化能力的工具集",
+)
+
+
+@server.tool(
+    name="read_csv",
+    description="读取指定路径的 CSV 文件，返回结构化数据与基础统计信息",
+)
+async def read_csv(file_path: str, ctx: ToolContext) -> TextContent:
+    """
+    读取 CSV 文件并返回内容摘要。
+
+    参数:
+        file_path: CSV 文件的绝对路径或相对于工作目录的路径
+        ctx: 由框架注入的工具执行上下文
+    """
+    # 记录工具调用日志
+    await ctx.log(f"正在读取文件: {file_path}")
+
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"文件不存在: {file_path}")
+
+    # 读取文件内容（实际场景中使用 pandas 等库）
+    with open(file_path, "r", encoding="utf-8") as f:
+        content = f.read()
+
+    lines = content.strip().split("\n")
+    row_count = len(lines) - 1  # 减去表头行
+
+    # 上报处理进度
+    await ctx.report_progress(current=1, total=1)
+
+    return TextContent(
+        type="text",
+        text=json.dumps(
+            {
+                "file_path": file_path,
+                "row_count": row_count,
+                "columns": lines[0].split(",") if lines else [],
+                "preview": lines[:5],  # 返回前 5 行预览
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+    )
+
+
+@server.tool(
+    name="summarize_data",
+    description="对提供的数值列表计算均值、中位数、最大值与最小值等统计指标",
+)
+async def summarize_data(data: list[float], ctx: ToolContext) -> TextContent:
+    """计算数值列表的描述性统计信息。"""
+    await ctx.log(f"正在统计 {len(data)} 条数据")
+
+    if not data:
+        return TextContent(type="text", text="错误：数据列表为空")
+
+    sorted_data = sorted(data)
+    n = len(sorted_data)
+    mean = sum(sorted_data) / n
+    median = sorted_data[n // 2] if n % 2 else (sorted_data[n // 2 - 1] + sorted_data[n // 2]) / 2
+
+    result = {
+        "count": n,
+        "mean": round(mean, 4),
+        "median": round(median, 4),
+        "min": sorted_data[0],
+        "max": sorted_data[-1],
+    }
+
+    return TextContent(
+        type="text",
+        text=json.dumps(result, ensure_ascii=False, indent=2),
+    )
+
+
+# 以标准输入输出模式启动服务器
+if __name__ == "__main__":
+    server.run(transport="stdio")
+```
+
+---
+
+### server.run()
+
+启动 MCP 服务器并开始监听客户端连接。
+
+<ParamField body="transport" type="str" default="stdio">
+  传输协议类型。`stdio`：通过标准输入输出通信，适合被 AgentOS 直接启动的子进程；`sse`：通过 HTTP Server-Sent Events 通信，适合独立运行的服务。
+</ParamField>
+
+<ParamField body="host" type="str" default="localhost">
+  SSE 模式下的监听主机地址。
+</ParamField>
+
+<ParamField body="port" type="int" default="8090">
+  SSE 模式下的监听端口号。
+</ParamField>
+
+```python title="以 SSE 模式启动"
+# 以 SSE 传输模式启动，适合长期运行的独立服务
+server.run(transport="sse", host="0.0.0.0", port=8090)
+```
+
+---
+
+## TypeScript SDK
+
+### createServer
+
+TypeScript SDK 使用函数式 API，`createServer` 返回一个服务器实例，通过链式调用注册工具与资源。
+
+```typescript title="mcp_server.ts"
+import { createServer, defineTool, defineResource } from "@agentcomputer/mcp-sdk";
+import { z } from "zod";
+
+// 创建 MCP 服务器实例
+const server = createServer({
+  name: "file-manager-tools",
+  version: "1.0.0",
+  description: "提供文件读取、目录列举与内容搜索能力的工具集",
+});
+
+// 定义文件读取工具
+const readFileTool = defineTool({
+  name: "read_file",
+  description: "读取指定路径的文本文件内容",
+  // 使用 Zod 定义参数 Schema，自动生成 JSON Schema
+  parameters: z.object({
+    path: z.string().describe("要读取的文件路径"),
+    encoding: z.enum(["utf-8", "ascii"]).default("utf-8").describe("文件编码格式"),
+  }),
+  execute: async ({ path, encoding }, ctx) => {
+    ctx.log(`读取文件: ${path}`);
+
+    const fs = await import("fs/promises");
+    const content = await fs.readFile(path, { encoding });
+
+    return {
+      type: "text" as const,
+      text: content,
+    };
+  },
+});
+
+// 定义文件列表资源
+const fileListResource = defineResource({
+  uri: "file://workspace/list",
+  name: "工作区文件列表",
+  description: "返回当前工作目录下所有文件的路径列表",
+  fetch: async () => {
+    const fs = await import("fs/promises");
+    const files = await fs.readdir(".", { recursive: true });
+    return {
+      contents: [{ uri: "file://workspace/list", text: files.join("\n") }],
+    };
+  },
+});
+
+// 注册工具与资源，启动服务器
+server.addTool(readFileTool);
+server.addResource(fileListResource);
+
+server.start({ transport: "stdio" });
+```
+
+---
+
+### 在 AgentOS 中注册 MCP Server
+
+编写完成后，在 `~/.agentcomputer/config.yaml` 中声明您的 MCP 服务器，AgentOS 将在任务执行时自动启动并连接它：
+
+```yaml title="~/.agentcomputer/config.yaml"
+mcp_servers:
+  - name: data-analysis-tools
+    command: python
+    args: ["/path/to/mcp_server_example.py"]
+    transport: stdio
+
+  - name: file-manager-tools
+    command: node
+    args: ["/path/to/mcp_server.js"]
+    transport: stdio
+```
+
+<Note>
+MCP Server 进程由 AgentOS 按需启动与管理。使用 `agentctl mcp list` 命令可查看所有已注册服务器的状态，使用 `agentctl mcp logs <server-name>` 查看服务器运行日志。
+</Note>

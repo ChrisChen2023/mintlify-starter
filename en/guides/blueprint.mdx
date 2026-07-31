@@ -1,0 +1,166 @@
+---
+title: "Package & Distribute Agent Workflows with Blueprints"
+sidebarTitle: "Blueprint"
+description: "Bundle your model, MCP tools, prompts, and sandbox configuration into a Blueprint YAML for portable, one-click Agent workflow distribution."
+---
+
+A Blueprint is a single YAML file that completely describes a reproducible Agent workflow — model, tools, system prompt, sandbox policy, and metadata — making it trivially shareable and deployable on any Agent Computer device. Instead of re-explaining your setup to every collaborator or re-configuring each machine by hand, you ship one file and anyone can run an identical Agent in seconds.
+
+## Blueprint YAML Specification
+
+Every Blueprint follows the `blueprint/v1` schema. The example below covers every major field with inline annotations so you can adapt it to your own workflow.
+
+```yaml code-review-agent.blueprint.yaml
+# Agent Computer Blueprint v1
+apiVersion: blueprint/v1
+metadata:
+  name: code-review-agent
+  version: "1.2.0"
+  author: "Your Name <you@example.com>"
+  description: "24/7 automated code review agent for GitHub PRs"
+  tags: ["code-review", "github", "security"]
+
+model:
+  name: qwen2.5-7b-instruct
+  parameters:
+    temperature: 0.2        # lower = more deterministic reviews
+    max_tokens: 4096
+    ctx_length: 32768
+
+tools:
+  - name: filesystem
+    builtin: true
+  - name: github
+    builtin: true
+  - name: code-analyzer
+    source: local
+    command: "python /tools/code_analyzer.py"
+
+prompt:
+  system: |
+    You are a senior software engineer performing security-focused code review.
+    Always check for: injection vulnerabilities, insecure dependencies,
+    hardcoded secrets, and poor error handling.
+
+sandbox:
+  profile: code-review-sandbox
+  network:
+    mode: filtered
+    allowed_hosts: ["api.github.com"]
+
+publish:
+  encrypt: true             # AES-256 encrypt the packaged archive
+  sign: true                # sign with your developer key
+```
+
+<Note>
+  The `metadata.version` field follows semver. The Blueprint Registry uses it to resolve `@latest` and range constraints when others install your Blueprint.
+</Note>
+
+## Creating a Blueprint
+
+<Steps>
+  <Step title="Scaffold the YAML">
+    Generate a pre-filled template so you are not starting from scratch:
+    ```bash
+    agentctl blueprint init --name my-agent
+    ```
+    This creates `my-agent.blueprint.yaml` in the current directory with all required fields populated with sensible defaults.
+  </Step>
+  <Step title="Validate your YAML">
+    Catch schema errors, unknown field names, and missing required values before you package:
+    ```bash
+    agentctl blueprint validate code-review-agent.blueprint.yaml
+    ```
+    A clean run prints `✓ Blueprint is valid` and exits with code 0. Any error includes the field path and a plain-English description of what is wrong.
+  </Step>
+  <Step title="Pack into a distributable archive">
+    ```bash
+    agentctl blueprint pack code-review-agent.blueprint.yaml \
+      --output ./dist/code-review-agent-1.2.0.agentbp
+    ```
+    The `.agentbp` archive bundles your YAML, any referenced local tool scripts, and a manifest checksum. Recipients can install it without separately sourcing your tool files.
+  </Step>
+</Steps>
+
+## Encryption & Signing
+
+Protect proprietary system prompts and verify authorship before installation by signing and encrypting your archive.
+
+<CodeGroup>
+  ```bash Sign & encrypt
+  agentctl blueprint pack code-review-agent.blueprint.yaml \
+    --sign --key ~/.agentcomputer/developer.key \
+    --output ./dist/code-review-agent-1.2.0.agentbp
+  ```
+
+  ```bash Verify before installing
+  agentctl blueprint verify ./dist/code-review-agent-1.2.0.agentbp
+  ```
+</CodeGroup>
+
+`agentctl blueprint verify` checks three things: the cryptographic signature matches the declared author key, the manifest checksum matches all bundled files, and the Blueprint schema version is supported by the local AgentOS build.
+
+<Warning>
+  Never install a Blueprint from an untrusted source without running `verify` first. A malicious Blueprint could specify a permissive sandbox profile or inject a harmful system prompt. If verification fails, the install is aborted automatically.
+</Warning>
+
+<Tip>
+  Generate your developer key once with `agentctl keys generate --name developer`. The public half is embedded in every archive you sign so recipients can verify without separately exchanging keys.
+</Tip>
+
+## Installing & Running a Blueprint
+
+<CodeGroup>
+  ```bash Install from local file
+  agentctl blueprint install ./dist/code-review-agent-1.2.0.agentbp
+  ```
+
+  ```bash Install from Blueprint Registry
+  agentctl blueprint install agentcomputer/code-review-agent@1.2.0
+  ```
+
+  ```bash Run an installed Blueprint
+  agentctl blueprint run code-review-agent \
+    --var GITHUB_REPO=owner/repo \
+    --var PR_NUMBER=42
+  ```
+</CodeGroup>
+
+Installing a Blueprint from the Registry also pulls down the author's public key and verifies the signature automatically — you do not need to run `verify` separately for Registry installs.
+
+<Note>
+  Use `agentctl blueprint list` to see every Blueprint installed on your device, along with its version, install date, and the sandbox profile it requests.
+</Note>
+
+## Blueprint Variables
+
+Parameterize your Blueprint with `{{VAR_NAME}}` placeholders anywhere in the YAML — inside the system prompt, tool commands, allowed host lists, or model parameters. Consumers supply values at runtime with `--var`.
+
+```yaml Variable usage in a Blueprint
+prompt:
+  system: |
+    You are reviewing pull request #{{PR_NUMBER}} in the repository {{GITHUB_REPO}}.
+    Focus your review on files changed in the last commit.
+
+tools:
+  - name: code-analyzer
+    source: local
+    command: "python /tools/code_analyzer.py --repo {{GITHUB_REPO}}"
+```
+
+Pass values when running the Blueprint:
+
+```bash
+agentctl blueprint run code-review-agent \
+  --var GITHUB_REPO=myorg/backend \
+  --var PR_NUMBER=117
+```
+
+<Tip>
+  Document your Blueprint's variables in the `metadata.description` field or in a companion `README.md` inside the archive. Use `agentctl blueprint pack --include README.md` to bundle it alongside the YAML.
+</Tip>
+
+<Warning>
+  Variable values are substituted at runtime before the task starts. Avoid using `--var` to pass secrets directly on the command line — they appear in shell history. Instead, reference environment variables using `$ENV_VAR_NAME` syntax inside your YAML and let AgentOS resolve them from the process environment.
+</Warning>

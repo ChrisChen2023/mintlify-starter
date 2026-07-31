@@ -1,0 +1,83 @@
+---
+title: "Agent Computer 蓝图画廊总览"
+sidebarTitle: "蓝图画廊"
+description: "探索官方 Agent Computer 蓝图与 MCP 工具示例，一键安装开箱即用的 Agent 工作流与极简工具服务器模板。"
+---
+
+蓝图（Blueprint）是 Agent Computer 提供的预配置 Agent 工作流打包格式，将模型选择、工具链配置、沙箱策略与任务逻辑封装为单一 YAML 文件。无需从头配置，一条命令即可在您的设备上部署完整可用的 Agent 应用，所有计算均在本地完成。
+
+## 安装蓝图
+
+通过 `agentctl blueprint apply` 命令直接加载本地或远程蓝图文件：
+
+```bash title="安装蓝图"
+# 从本地文件加载蓝图
+agentctl blueprint apply ./blueprints/code-review.yaml
+
+# 查看当前已安装的所有蓝图
+agentctl blueprint list
+```
+
+---
+
+## 官方蓝图目录
+
+<CardGroup cols={2}>
+  <Card
+    title="代码审查 Agent"
+    icon="magnifying-glass-code"
+    href="/zh/blueprints/code-review-agent"
+  >
+    自动化 GitHub PR 审查，使用本地大模型检测安全漏洞、逻辑错误与代码规范问题，支持全天候持续监控。
+  </Card>
+  <Card
+    title="报表生成 Agent"
+    icon="chart-bar"
+    href="/zh/blueprints/report-agent"
+  >
+    从本地数据文件或数据库定时自动生成结构化分析报告，支持 CSV、JSON、SQLite 等多种数据源。
+  </Card>
+  <Card
+    title="MCP Server 示例画廊"
+    icon="puzzle-piece"
+    href="/zh/blueprints/mcp-gallery"
+  >
+    浏览文件系统、GitHub、网络搜索、SQLite 与 HTTP 请求等极简 MCP 工具服务器的完整源码示例。
+  </Card>
+</CardGroup>
+
+---
+
+## 蓝图文件结构
+
+每个蓝图文件包含以下核心字段：
+
+```yaml title="蓝图文件结构示例"
+blueprint:
+  name: my-agent             # 蓝图唯一名称
+  version: "1.0.0"           # 版本号
+  description: "Agent 描述"  # 功能说明
+
+model:
+  name: llama3.2:8b          # 使用的本地模型
+
+tools:                       # 可调用的 MCP 工具列表
+  - filesystem
+  - code_interpreter
+
+sandbox:                     # 沙箱运行环境配置
+  filesystem:
+    mounts:
+      - host: ~/workspace
+        container: /workspace
+  network:
+    policy: isolated         # isolated 或 filtered
+
+task:
+  prompt: |                  # Agent 任务指令
+    执行分析任务...
+```
+
+<Note>
+蓝图文件中的所有路径均支持 `~` 家目录展开。`sandbox.network.policy` 设为 `isolated` 时，Agent 无法访问任何网络资源，适合处理敏感数据的场景。
+</Note>

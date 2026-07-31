@@ -1,0 +1,246 @@
+---
+title: "Agent Computer 故障排查与常见问题解答"
+sidebarTitle: "故障排查"
+description: "解决 Agent Computer 常见问题：设备无法访问、模型加载失败、任务卡死、沙箱权限异常与性能瓶颈排查。"
+---
+
+本页面收录 Agent Computer 用户最常遇到的问题及其解决方案。如果您在以下条目中未找到答案，请使用 `agentctl debug dump` 生成诊断报告，然后通过 GitHub Issues 或 Discord 社区寻求帮助。
+
+```bash title="生成诊断报告"
+agentctl debug dump --output ./debug-$(date +%Y%m%d).tar.gz
+```
+
+---
+
+<AccordionGroup>
+
+<Accordion title="设备无法通过 agentcomputer.local 访问">
+
+`agentcomputer.local` 域名依赖 mDNS（多播 DNS）协议解析。以下情况可能导致访问失败：
+
+**排查步骤：**
+
+1. 确认 Agent Computer 已开机且网络指示灯显示正常
+2. 确认您的电脑与 Agent Computer 连接在同一局域网（同一路由器或交换机）
+3. 某些企业网络或 VPN 会屏蔽 mDNS 流量，尝试直接使用 IP 地址访问
+
+```bash title="查找设备 IP 地址"
+# 在您的电脑上执行，查找局域网内的 Agent Computer
+ping agentcomputer.local
+
+# 如果 ping 不通，使用以下命令扫描局域网
+arp -a | grep -i "agent"
+
+# 找到 IP 后，直接使用 IP 地址访问
+agentctl --host http://192.168.1.xxx:8080 system status
+```
+
+4. 若问题持续，在 Agent Computer 本机（接显示器键盘）执行 `agentctl system status` 确认 AgentOS 服务正常运行。
+
+</Accordion>
+
+<Accordion title="模型下载速度缓慢或中途失败">
+
+模型文件体积较大（数 GB 至数十 GB），下载速度受网络环境影响较大。
+
+**解决方案：**
+
+```bash title="断点续传下载"
+# 使用 --resume 标志恢复中断的下载
+agentctl model pull llama3.2:8b --resume
+
+# 检查已下载的部分
+agentctl model list --all
+```
+
+**其他建议：**
+- 确认设备存储空间充足（`agentctl system status` 查看磁盘用量）
+- 如下载持续失败，可尝试在网络条件较好的时段重新执行
+- 企业防火墙可能拦截模型仓库的 HTTPS 请求，联系网络管理员开放相关域名
+
+</Accordion>
+
+<Accordion title="模型加载失败或报错内存不足">
+
+模型加载失败通常由内存或显存不足引起。
+
+**排查步骤：**
+
+```bash title="检查资源使用情况"
+# 查看当前内存与显存占用
+agentctl system status
+
+# 列出所有模型及其大小
+agentctl model list
+```
+
+**解决方法：**
+
+```bash title="释放内存资源"
+# 卸载当前已加载的模型以释放内存
+agentctl model stop llama3.2:8b
+
+# 然后再加载目标模型
+agentctl model serve qwen2.5:14b
+```
+
+如果显存始终不足，考虑使用参数量更小的模型，或在 AgentOS 设置中启用 CPU 推理模式（速度较慢但不占用显存）。
+
+</Accordion>
+
+<Accordion title="Agent 任务卡死在运行中状态">
+
+任务长时间停留在 `running` 状态而无任何输出，通常由以下原因造成：模型推理超时、工具调用阻塞或沙箱资源不足。
+
+**排查与处理步骤：**
+
+```bash title="排查卡死任务"
+# 实时查看任务日志，观察最后一条日志的时间
+agentctl task logs <task_id> --follow
+
+# 如确认任务已无响应，强制取消
+agentctl task cancel <task_id>
+
+# 重置沙箱环境，清理残留状态
+agentctl sandbox reset --force
+```
+
+**预防措施：**
+在蓝图或任务配置中设置 `timeout_seconds` 参数，防止任务无限期运行：
+
+```yaml title="蓝图超时配置"
+task:
+  timeout_seconds: 1800  # 最长运行 30 分钟
+  prompt: "..."
+```
+
+</Accordion>
+
+<Accordion title="沙箱无法读取挂载的目录或文件">
+
+Agent 在沙箱中报告文件不存在，通常是挂载路径配置错误或宿主机目录权限不足导致的。
+
+**排查步骤：**
+
+```bash title="检查沙箱挂载状态"
+# 查看当前沙箱的挂载配置
+agentctl sandbox status
+
+# 验证宿主机目录是否存在且可读
+ls -la ~/agentcomputer/data/
+```
+
+**常见配置错误：**
+
+```yaml title="正确的挂载配置示例"
+sandbox:
+  filesystem:
+    mounts:
+      # ✅ 正确：宿主机路径必须是绝对路径
+      - host: /Users/yourname/documents
+        container: /workspace/docs
+
+      # ❌ 错误：不能使用 ~ 或相对路径
+      - host: ~/documents
+        container: /workspace/docs
+```
+
+确认宿主机目录对 AgentOS 进程可读。在 macOS 上，可能需要在「系统偏好设置 → 隐私与安全性 → 文件与文件夹」中为 AgentOS 授权访问权限。
+
+</Accordion>
+
+<Accordion title="推理 API 返回错误或响应异常">
+
+调用 `/v1/chat/completions` 时收到错误响应，常见原因包括模型未加载、请求参数错误等。
+
+**诊断步骤：**
+
+```bash title="诊断推理 API"
+# 确认推理服务正在运行
+agentctl system status
+
+# 确认目标模型已加载
+agentctl model list
+
+# 使用 curl 直接测试接口
+curl http://agentcomputer.local:11434/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "llama3.2:8b",
+    "messages": [{"role": "user", "content": "你好"}]
+  }'
+```
+
+如果模型未加载，请先执行 `agentctl model serve llama3.2:8b` 加载模型，等待加载完成后再重试请求。
+
+</Accordion>
+
+<Accordion title="MCP 工具调用失败或工具不可用">
+
+Agent 报告工具不存在或调用失败，通常是 MCP Server 未正确启动或配置错误。
+
+**排查步骤：**
+
+```bash title="排查 MCP 问题"
+# 列出所有 MCP 服务器及状态
+agentctl mcp list
+
+# 查看指定服务器的实时日志
+agentctl mcp logs filesystem-tools --follow
+
+# 重启指定 MCP 服务器
+agentctl mcp restart filesystem-tools
+```
+
+**检查配置文件：**
+
+```bash title="验证配置文件语法"
+# 检查配置文件是否存在语法错误
+cat ~/.agentcomputer/config.yaml
+
+# 验证 MCP Server 的启动命令是否可手动执行
+python /path/to/your/mcp_server.py
+```
+
+</Accordion>
+
+<Accordion title="系统整体性能下降或响应变慢">
+
+Agent Computer 响应速度明显变慢，推理延迟增加，可能由资源占用过高或散热问题引起。
+
+**性能排查：**
+
+```bash title="性能诊断命令"
+# 查看实时资源使用情况
+agentctl system status
+
+# 列出当前运行中的任务
+agentctl task list --status running
+```
+
+**常见优化措施：**
+
+1. **减少并发任务数量**：同时运行多个任务会显著增加推理延迟，建议串行执行
+2. **卸载空闲模型**：使用 `agentctl model stop <name>` 卸载当前不需要的模型，释放内存与显存
+3. **检查散热状态**：长时间高负载运行时，确保机器通风良好，避免热降频
+4. **重启 AgentOS 服务**：如果问题持续，尝试在控制台重启 AgentOS 服务以清除潜在的内存泄漏
+
+```bash title="重启 AgentOS"
+agentctl system restart
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## 收集诊断信息
+
+如需向支持团队或社区寻求帮助，请先生成诊断报告，报告中包含系统信息、关键日志与配置摘要（不含敏感数据）：
+
+```bash title="生成完整诊断报告"
+agentctl debug dump --output ./debug-report.tar.gz --include-logs
+```
+
+生成的压缩包可安全地分享给支持人员，用于远程排查问题。

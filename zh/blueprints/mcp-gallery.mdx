@@ -1,0 +1,422 @@
+---
+title: "MCP Server 极简源码示例画廊"
+sidebarTitle: "MCP 示例"
+description: "浏览 Agent Computer MCP Server 极简实现示例，涵盖文件系统、GitHub、网络搜索、数据库与 HTTP 请求工具。"
+---
+
+本页面收录了五个常用 MCP Server 的极简源码实现，每个示例覆盖一个典型的工具能力类别，代码精简易懂，可直接作为您自定义工具服务器的起点。所有示例均使用 Python MCP SDK 编写，适配 AgentOS 的 stdio 传输模式。
+
+---
+
+## 示例一：文件系统工具
+
+文件系统 MCP Server 为 Agent 提供安全的文件读写与目录操作能力。通过白名单路径限制，确保 Agent 只能访问您授权的目录，防止越界读写。
+
+```python title="mcp_filesystem.py"
+from mcp_sdk import MCPServer, ToolContext
+from mcp_sdk.types import TextContent
+import os
+import json
+
+server = MCPServer(
+    name="filesystem-tools",
+    version="1.0.0",
+    description="提供安全的文件读写与目录操作能力",
+)
+
+# 允许访问的根目录白名单
+ALLOWED_ROOTS = ["/workspace", "/data"]
+
+
+def _check_path(path: str) -> bool:
+    """验证路径是否在允许的根目录范围内"""
+    abs_path = os.path.abspath(path)
+    return any(abs_path.startswith(root) for root in ALLOWED_ROOTS)
+
+
+@server.tool(description="读取指定路径的文本文件内容")
+async def read_file(path: str, ctx: ToolContext) -> TextContent:
+    if not _check_path(path):
+        raise PermissionError(f"路径不在允许的访问范围内: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        content = f.read()
+    await ctx.log(f"已读取文件: {path}（{len(content)} 字符）")
+    return TextContent(type="text", text=content)
+
+
+@server.tool(description="将内容写入指定路径的文件，目录不存在时自动创建")
+async def write_file(path: str, content: str, ctx: ToolContext) -> TextContent:
+    if not _check_path(path):
+        raise PermissionError(f"路径不在允许的访问范围内: {path}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    await ctx.log(f"已写入文件: {path}")
+    return TextContent(type="text", text=f"成功写入 {len(content)} 个字符到 {path}")
+
+
+@server.tool(description="列出指定目录下的所有文件与子目录")
+async def list_directory(path: str, ctx: ToolContext) -> TextContent:
+    if not _check_path(path):
+        raise PermissionError(f"路径不在允许的访问范围内: {path}")
+    entries = os.listdir(path)
+    result = []
+    for entry in entries:
+        full_path = os.path.join(path, entry)
+        entry_type = "目录" if os.path.isdir(full_path) else "文件"
+        size = os.path.getsize(full_path) if os.path.isfile(full_path) else 0
+        result.append({"名称": entry, "类型": entry_type, "大小(字节)": size})
+    return TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+```
+
+---
+
+## 示例二：GitHub 工具
+
+GitHub MCP Server 封装了 GitHub REST API 的核心操作，让 Agent 可以读取仓库内容、管理 Issues 与 Pull Requests。
+
+```python title="mcp_github.py"
+from mcp_sdk import MCPServer, ToolContext
+from mcp_sdk.types import TextContent
+import os
+import json
+import urllib.request
+import urllib.parse
+
+server = MCPServer(
+    name="github-tools",
+    version="1.0.0",
+    description="通过 GitHub REST API 操作仓库、Issues 与 Pull Requests",
+)
+
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+API_BASE = "https://api.github.com"
+
+
+def _github_request(path: str, method: str = "GET", body: dict = None) -> dict:
+    """发送 GitHub API 请求的通用函数"""
+    url = f"{API_BASE}{path}"
+    headers = {
+        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+    }
+    data = json.dumps(body).encode() if body else None
+    req = urllib.request.Request(url, headers=headers, method=method, data=data)
+    with urllib.request.urlopen(req) as response:
+        return json.loads(response.read())
+
+
+@server.tool(description="获取指定 Pull Request 的详情与 diff 内容")
+async def get_pull_request(repo: str, pr_number: int, ctx: ToolContext) -> TextContent:
+    """
+    参数:
+        repo: 仓库全名，格式 owner/repo
+        pr_number: Pull Request 编号
+    """
+    await ctx.log(f"获取 PR #{pr_number}：{repo}")
+    pr_data = _github_request(f"/repos/{repo}/pulls/{pr_number}")
+    result = {
+        "title": pr_data["title"],
+        "state": pr_data["state"],
+        "author": pr_data["user"]["login"],
+        "created_at": pr_data["created_at"],
+        "body": pr_data["body"],
+        "changed_files": pr_data["changed_files"],
+        "additions": pr_data["additions"],
+        "deletions": pr_data["deletions"],
+    }
+    return TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@server.tool(description="在指定 Pull Request 上发布审查评论")
+async def create_pr_comment(repo: str, pr_number: int, comment: str, ctx: ToolContext) -> TextContent:
+    await ctx.log(f"在 PR #{pr_number} 上发布评论")
+    _github_request(
+        f"/repos/{repo}/issues/{pr_number}/comments",
+        method="POST",
+        body={"body": comment},
+    )
+    return TextContent(type="text", text=f"评论已成功发布到 {repo}#PR{pr_number}")
+
+
+@server.tool(description="列出仓库中最新的 Pull Requests")
+async def list_pull_requests(repo: str, state: str = "open", limit: int = 10, ctx: ToolContext = None) -> TextContent:
+    prs = _github_request(f"/repos/{repo}/pulls?state={state}&per_page={limit}")
+    result = [{"number": pr["number"], "title": pr["title"], "state": pr["state"]} for pr in prs]
+    return TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+```
+
+---
+
+## 示例三：网络搜索工具
+
+网络搜索 MCP Server 封装搜索引擎 API，为 Agent 提供实时信息检索能力，适合需要查询最新资讯或技术文档的任务场景。
+
+```python title="mcp_web_search.py"
+from mcp_sdk import MCPServer, ToolContext
+from mcp_sdk.types import TextContent
+import os
+import json
+import urllib.request
+import urllib.parse
+
+server = MCPServer(
+    name="web-search-tools",
+    version="1.0.0",
+    description="通过搜索引擎 API 执行网络搜索并返回结构化结果",
+)
+
+SEARCH_API_KEY = os.environ.get("SEARCH_API_KEY", "")
+SEARCH_ENGINE_ID = os.environ.get("SEARCH_ENGINE_ID", "")
+
+
+@server.tool(description="执行网络搜索，返回最相关的结果列表，包含标题、链接与摘要")
+async def web_search(query: str, num_results: int = 5, ctx: ToolContext = None) -> TextContent:
+    """
+    参数:
+        query: 搜索查询词
+        num_results: 返回结果数量，最多 10 条
+    """
+    encoded_query = urllib.parse.quote(query)
+    url = (
+        f"https://www.googleapis.com/customsearch/v1"
+        f"?key={SEARCH_API_KEY}&cx={SEARCH_ENGINE_ID}"
+        f"&q={encoded_query}&num={min(num_results, 10)}"
+    )
+
+    req = urllib.request.Request(url)
+    with urllib.request.urlopen(req) as response:
+        data = json.loads(response.read())
+
+    results = []
+    for item in data.get("items", []):
+        results.append({
+            "title": item.get("title", ""),
+            "link": item.get("link", ""),
+            "snippet": item.get("snippet", ""),
+        })
+
+    return TextContent(
+        type="text",
+        text=json.dumps({"query": query, "results": results}, ensure_ascii=False, indent=2),
+    )
+
+
+@server.tool(description="抓取指定 URL 的网页文本内容")
+async def fetch_webpage(url: str, ctx: ToolContext = None) -> TextContent:
+    """抓取网页内容，仅返回纯文本，去除 HTML 标签"""
+    req = urllib.request.Request(url, headers={"User-Agent": "AgentOS/1.0"})
+    with urllib.request.urlopen(req, timeout=10) as response:
+        html = response.read().decode("utf-8", errors="ignore")
+
+    # 简单去除 HTML 标签（生产环境建议使用 BeautifulSoup）
+    import re
+    text = re.sub(r"<[^>]+>", " ", html)
+    text = re.sub(r"\s+", " ", text).strip()
+
+    return TextContent(type="text", text=text[:5000])  # 截取前 5000 字符
+
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+```
+
+---
+
+## 示例四：SQLite 数据库工具
+
+SQLite MCP Server 为 Agent 提供对本地 SQLite 数据库的读写能力，适合数据分析、报表生成等需要结构化查询的场景。
+
+```python title="mcp_sqlite.py"
+from mcp_sdk import MCPServer, ToolContext
+from mcp_sdk.types import TextContent
+import sqlite3
+import json
+import os
+
+server = MCPServer(
+    name="sqlite-tools",
+    version="1.0.0",
+    description="对本地 SQLite 数据库执行 SQL 查询与数据操作",
+)
+
+DB_PATH = os.environ.get("SQLITE_DB_PATH", "/data/database.db")
+
+
+@server.tool(description="执行 SELECT 查询并返回结果集，支持参数化查询防止 SQL 注入")
+async def query(sql: str, params: list = None, ctx: ToolContext = None) -> TextContent:
+    """
+    参数:
+        sql: SELECT 语句
+        params: 可选的参数列表，对应 SQL 中的 ? 占位符
+    """
+    if not sql.strip().upper().startswith("SELECT"):
+        raise ValueError("此工具仅支持 SELECT 查询，写操作请使用 execute 工具")
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cursor = conn.execute(sql, params or [])
+        rows = [dict(row) for row in cursor.fetchall()]
+        return TextContent(
+            type="text",
+            text=json.dumps({"row_count": len(rows), "data": rows}, ensure_ascii=False, indent=2),
+        )
+    finally:
+        conn.close()
+
+
+@server.tool(description="执行 INSERT、UPDATE 或 DELETE 语句，返回受影响的行数")
+async def execute(sql: str, params: list = None, ctx: ToolContext = None) -> TextContent:
+    forbidden_keywords = ["DROP", "TRUNCATE", "ALTER", "CREATE"]
+    if any(kw in sql.upper() for kw in forbidden_keywords):
+        raise ValueError(f"出于安全考虑，不允许执行 DDL 语句: {forbidden_keywords}")
+
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.execute(sql, params or [])
+        conn.commit()
+        return TextContent(
+            type="text",
+            text=json.dumps({"affected_rows": cursor.rowcount}, ensure_ascii=False),
+        )
+    finally:
+        conn.close()
+
+
+@server.tool(description="列出数据库中所有表及其字段结构")
+async def list_tables(ctx: ToolContext = None) -> TextContent:
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        schema = {}
+        for (table_name,) in tables:
+            columns = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+            schema[table_name] = [
+                {"column": col[1], "type": col[2], "not_null": bool(col[3])}
+                for col in columns
+            ]
+        return TextContent(type="text", text=json.dumps(schema, ensure_ascii=False, indent=2))
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+```
+
+---
+
+## 示例五：HTTP 请求工具
+
+HTTP 请求 MCP Server 为 Agent 提供通用的 HTTP 客户端能力，可调用任意 REST API、webhook 或内部服务接口。
+
+```python title="mcp_http.py"
+from mcp_sdk import MCPServer, ToolContext
+from mcp_sdk.types import TextContent
+import json
+import urllib.request
+import urllib.parse
+import os
+
+server = MCPServer(
+    name="http-request-tools",
+    version="1.0.0",
+    description="发送 HTTP 请求，支持 GET、POST、PUT、DELETE 等方法与自定义请求头",
+)
+
+# 可选：限制允许访问的域名，提升安全性
+ALLOWED_DOMAINS = os.environ.get("ALLOWED_DOMAINS", "").split(",") if os.environ.get("ALLOWED_DOMAINS") else []
+
+
+def _check_domain(url: str) -> bool:
+    if not ALLOWED_DOMAINS:
+        return True  # 未配置白名单时允许所有域名
+    domain = urllib.parse.urlparse(url).netloc
+    return any(domain.endswith(allowed.strip()) for allowed in ALLOWED_DOMAINS)
+
+
+@server.tool(description="发送 HTTP GET 请求，返回响应状态码与内容")
+async def http_get(url: str, headers: dict = None, ctx: ToolContext = None) -> TextContent:
+    if not _check_domain(url):
+        raise PermissionError(f"域名不在允许的访问白名单中: {url}")
+
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        body = response.read().decode("utf-8", errors="replace")
+        result = {"status_code": response.status, "body": body[:10000]}
+
+    return TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@server.tool(description="发送 HTTP POST 请求，支持 JSON 请求体")
+async def http_post(url: str, body: dict, headers: dict = None, ctx: ToolContext = None) -> TextContent:
+    if not _check_domain(url):
+        raise PermissionError(f"域名不在允许的访问白名单中: {url}")
+
+    request_headers = {"Content-Type": "application/json"}
+    if headers:
+        request_headers.update(headers)
+
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=request_headers, method="POST")
+
+    with urllib.request.urlopen(req, timeout=30) as response:
+        response_body = response.read().decode("utf-8", errors="replace")
+        result = {"status_code": response.status, "body": response_body[:10000]}
+
+    return TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    server.run(transport="stdio")
+```
+
+---
+
+## 在 AgentOS 中注册示例服务器
+
+将上述示例注册到 AgentOS 配置文件后，即可在任务中使用对应工具：
+
+```yaml title="~/.agentcomputer/config.yaml"
+mcp_servers:
+  - name: filesystem-tools
+    command: python
+    args: ["/path/to/mcp_filesystem.py"]
+    transport: stdio
+
+  - name: github-tools
+    command: python
+    args: ["/path/to/mcp_github.py"]
+    transport: stdio
+    env:
+      GITHUB_TOKEN: "ghp_your_token_here"
+
+  - name: sqlite-tools
+    command: python
+    args: ["/path/to/mcp_sqlite.py"]
+    transport: stdio
+    env:
+      SQLITE_DB_PATH: "/data/mydb.db"
+
+  - name: http-request-tools
+    command: python
+    args: ["/path/to/mcp_http.py"]
+    transport: stdio
+    env:
+      ALLOWED_DOMAINS: "api.example.com,internal.company.com"
+```
+
+<Note>
+所有示例均可在生产环境中直接使用，但建议根据实际场景完善错误处理、添加请求超时控制、并配置适当的路径/域名白名单以提升安全性。
+</Note>

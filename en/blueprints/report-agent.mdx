@@ -1,0 +1,203 @@
+---
+title: "Automated Report Agent Blueprint: Scheduled Data Summaries"
+sidebarTitle: "Report Agent"
+description: "Use the Agent Computer report blueprint to automatically generate structured data summaries, analysis reports, and digest documents on a schedule."
+---
+
+The Report Agent blueprint gives your Agent Computer the ability to read raw data — from CSV files, JSON feeds, or a local database — summarise it with a local LLM, and produce a clean, structured report on a schedule you define. Reports can be written as markdown documents, formatted PDFs, or plain-text digests, and they can be saved to a local output path or emailed to a recipient list. No cloud service receives your data at any point in the pipeline.
+
+## What it does
+
+- Reads data from CSV files, JSON files, or a SQLite/PostgreSQL database on a schedule
+- Passes data to a local LLM with a configurable analysis prompt
+- Produces structured reports with an executive summary, key metrics, and trend highlights
+- Saves output as markdown, PDF, or plain text to a configurable output path
+- Optionally emails the report using an SMTP MCP tool
+- Emits an OpenTelemetry trace for every report run
+
+## Requirements
+
+- Agent Computer with **≥ 4 GB VRAM**
+- AgentOS **v1.2.0** or later
+- A data source: one or more CSV/JSON files, or a database connection string
+
+## Installation and configuration
+
+<Steps>
+  <Step title="Install the blueprint">
+    Pull the signed blueprint from the official registry:
+
+    ```bash Install report-agent
+    agentctl blueprint install agentcomputer/report-agent
+    ```
+  </Step>
+
+  <Step title="Configure data sources and output format">
+    Set the path to your data, your preferred output format, and the output directory:
+
+    <CodeGroup>
+      ```bash Configure for CSV files
+      agentctl blueprint configure report-agent \
+        --var DATA_SOURCE=csv \
+        --var DATA_PATH=/workspace/data/sales.csv \
+        --var REPORT_FORMAT=markdown \
+        --var OUTPUT_PATH=/workspace/reports/ \
+        --var REPORT_SCHEDULE="0 8 * * 1-5"
+      ```
+
+      ```bash Configure for database
+      agentctl blueprint configure report-agent \
+        --var DATA_SOURCE=postgres \
+        --var DATABASE_URL=postgres://user:pass@localhost:5432/analytics \
+        --var REPORT_FORMAT=pdf \
+        --var OUTPUT_PATH=/workspace/reports/ \
+        --var REPORT_SCHEDULE="0 7 * * 1"
+      ```
+    </CodeGroup>
+
+    <Note>
+      The `REPORT_SCHEDULE` above uses `0 8 * * 1-5` (weekdays at 08:00) and `0 7 * * 1` (Mondays at 07:00). Any valid cron expression is accepted.
+    </Note>
+  </Step>
+
+  <Step title="Review the blueprint YAML">
+    The installed blueprint lives at `~/.agentcomputer/blueprints/report-agent.yaml`. Full annotated listing:
+
+    ```yaml report-agent.yaml
+    apiVersion: agentcomputer.dev/v1
+    kind: Blueprint
+    metadata:
+      name: report-agent
+      version: 1.2.0
+      description: "Scheduled data summary and report generation agent"
+
+    model:
+      id: agentcomputer/mistral-7b-q4
+      ctx_length: 8192
+      temperature: 0.3
+
+    tools:
+      - name: filesystem
+        source: agentcomputer/mcp-filesystem
+        version: ">=1.0.0"
+        options:
+          root: /workspace          # Scoped to /workspace only
+
+      - name: database
+        source: agentcomputer/mcp-sqlite
+        version: ">=1.0.0"
+        options:
+          readonly: true            # Enforce read-only database access
+
+      - name: email
+        source: agentcomputer/mcp-smtp
+        version: ">=1.0.0"
+        env:
+          SMTP_HOST: "${SMTP_HOST}"
+          SMTP_USER: "${SMTP_USER}"
+          SMTP_PASS: "${SMTP_PASS}"
+
+    sandbox:
+      profile: standard
+      network:
+        mode: filtered
+        allowed_hosts:
+          - "${SMTP_HOST}"          # Only allow SMTP egress
+      resources:
+        vram_mb: 4096
+        cpu_cores: 2
+
+    schedule:
+      cron: "${REPORT_SCHEDULE}"
+
+    agent:
+      system_prompt: |
+        You are a data analyst. You will be given raw data from a file or database.
+        Produce a structured report with the following sections:
+        1. Executive Summary (3-5 sentences)
+        2. Key Metrics (table format)
+        3. Trends & Insights (bullet points)
+        4. Recommendations (numbered list)
+        Output in the format specified by REPORT_FORMAT.
+      vars:
+        - DATA_SOURCE
+        - DATA_PATH
+        - DATABASE_URL
+        - REPORT_FORMAT
+        - OUTPUT_PATH
+        - REPORT_SCHEDULE
+        - SMTP_HOST
+        - SMTP_USER
+        - SMTP_PASS
+    ```
+  </Step>
+
+  <Step title="Run a report manually">
+    Generate a report immediately against a specific data file:
+
+    ```bash Run a one-shot report
+    agentctl blueprint run report-agent \
+      --var DATA_PATH=/workspace/data/sales.csv \
+      --var REPORT_FORMAT=markdown \
+      --var OUTPUT_PATH=/workspace/reports/
+    ```
+
+    The report is written to `/workspace/reports/report-<timestamp>.md` within a few seconds. Open it with any markdown viewer.
+  </Step>
+
+  <Step title="Enable scheduled mode">
+    Start the agent as a persistent background service:
+
+    ```bash Start scheduled reports
+    agentctl blueprint start report-agent
+    ```
+
+    Verify it is running and check the next scheduled execution time:
+
+    ```bash Check agent status
+    agentctl blueprint status report-agent
+    ```
+  </Step>
+
+  <Step title="Inspect example output">
+    A typical markdown report generated from a sales CSV looks like this:
+
+    ```markdown Example generated report
+    # Sales Report — 2025-06-09 08:00 UTC
+
+    ## Executive Summary
+    Total revenue for the week ending 2025-06-06 was $1.24M, representing a 12% increase
+    over the prior week. The APAC region led growth at 18% week-over-week. Three SKUs
+    accounted for 61% of total units sold.
+
+    ## Key Metrics
+
+    | Metric            | This Week  | Last Week  | Change  |
+    |-------------------|------------|------------|---------|
+    | Total Revenue     | $1,240,000 | $1,107,000 | +12.0%  |
+    | Units Sold        | 8,412      | 7,985      | +5.3%   |
+    | Avg Order Value   | $147.40    | $138.60    | +6.4%   |
+    | Active Customers  | 3,201      | 3,088      | +3.7%   |
+
+    ## Trends & Insights
+    - APAC region outperformed all others for the third consecutive week
+    - SKU-1042 (Pro Plan) conversion rate improved by 4 pp after the pricing change
+    - Weekend orders accounted for 38% of weekly volume, up from 31%
+
+    ## Recommendations
+    1. Increase APAC ad spend by 15% to capture demand momentum
+    2. Run a targeted email campaign for lapsed customers (last purchase >60 days)
+    3. Review SKU-0891 inventory — stock cover is at 4 days, below the 7-day threshold
+    ```
+  </Step>
+</Steps>
+
+## Customising the analysis prompt
+
+Edit the blueprint's `agent.system_prompt` to focus the analysis on your domain:
+
+```bash Edit the report prompt
+agentctl blueprint edit report-agent
+```
+
+You can instruct the agent to highlight specific columns, compare against a target, or output a format tailored to your stakeholders.

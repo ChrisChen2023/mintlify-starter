@@ -1,0 +1,272 @@
+---
+title: "AgentOS 客户端 SDK 参考（Python / TypeScript）"
+sidebarTitle: "客户端 SDK"
+description: "Python 与 TypeScript SDK 参考手册，通过编程方式创建 Agent 任务、流式获取结果、管理模型与沙箱。"
+---
+
+AgentOS 客户端 SDK 为 Python 与 TypeScript 开发者提供了一套简洁、类型安全的接口，用于与本地 Agent Computer 进行深度集成。无论是自动化工作流、构建自定义 Agent 应用，还是将 AI 能力嵌入现有系统，SDK 均提供完整的任务管理、模型控制与系统监控功能。
+
+## 安装
+
+<CodeGroup>
+
+```bash title="Python"
+pip install agentos-sdk
+```
+
+```bash title="TypeScript / Node.js"
+npm install @agentcomputer/sdk
+```
+
+</CodeGroup>
+
+---
+
+## AgentClient 初始化
+
+所有 SDK 操作均通过 `AgentClient` 实例发起。客户端自动连接到本机运行的 AgentOS 服务。
+
+<CodeGroup>
+
+```python title="Python"
+from agentos_sdk import AgentClient
+
+# 使用默认配置连接本地 AgentOS
+client = AgentClient(
+    base_url="http://agentcomputer.local:8080",
+    api_key="your_api_key_here",
+)
+```
+
+```typescript title="TypeScript"
+import { AgentClient } from "@agentcomputer/sdk";
+
+// 初始化客户端
+const client = new AgentClient({
+  baseUrl: "http://agentcomputer.local:8080",
+  apiKey: "your_api_key_here",
+});
+```
+
+</CodeGroup>
+
+---
+
+## 任务操作
+
+### tasks.create()
+
+创建并提交一个新的 Agent 任务。任务提交后立即进入执行队列。
+
+<ParamField body="prompt" type="string" required>
+  任务的自然语言描述，告知 Agent 需要完成的具体目标。
+</ParamField>
+
+<ParamField body="model" type="string" required>
+  执行此任务所用的本地模型名称。
+</ParamField>
+
+<ParamField body="tools" type="list[str]">
+  任务可调用的 MCP 工具名称列表。
+</ParamField>
+
+<ParamField body="stream" type="boolean" default="False">
+  是否以流式方式获取任务输出。
+</ParamField>
+
+```python title="创建任务示例"
+from agentos_sdk import AgentClient
+
+client = AgentClient(
+    base_url="http://agentcomputer.local:8080",
+    api_key="your_api_key_here",
+)
+
+# 创建一个数据分析任务
+task = client.tasks.create(
+    prompt="读取 /workspace/data/sales_q4.csv，计算各产品线的月度销售额，并生成摘要报告。",
+    model="llama3.2:8b",
+    tools=["filesystem", "code_interpreter"],
+    sandbox={
+        "filesystem": {"mounts": [{"host": "/Users/me/data", "container": "/workspace/data"}]},
+        "network": {"policy": "isolated"},
+    },
+)
+
+print(f"任务已创建，ID: {task.task_id}，初始状态: {task.status}")
+```
+
+---
+
+### task.stream()
+
+以流式方式实时获取任务的执行输出，适合长时间运行的任务和需要实时展示进度的场景。
+
+```python title="流式获取任务输出"
+from agentos_sdk import AgentClient
+
+client = AgentClient(
+    base_url="http://agentcomputer.local:8080",
+    api_key="your_api_key_here",
+)
+
+# 创建任务并启用流式输出
+task = client.tasks.create(
+    prompt="逐步分析代码库中的安全漏洞，并给出修复建议。",
+    model="llama3.2:8b",
+    tools=["filesystem"],
+    stream=True,
+)
+
+# 实时打印每个输出片段
+print("任务输出：")
+for chunk in task.stream():
+    print(chunk.text, end="", flush=True)
+
+print(f"\n\n任务最终状态: {task.status}")
+```
+
+---
+
+### tasks.get() 与 tasks.list()
+
+```python title="查询任务"
+# 根据 ID 查询单个任务的状态与结果
+task = client.tasks.get("task_a1b2c3d4e5f6")
+print(f"状态: {task.status}")
+print(f"输出: {task.output}")
+
+# 列出所有已完成的任务（分页）
+completed_tasks = client.tasks.list(status="completed", limit=10)
+for t in completed_tasks:
+    print(f"{t.task_id}: {t.status}")
+```
+
+---
+
+### tasks.cancel()
+
+```python title="取消任务"
+# 终止正在运行的任务
+client.tasks.cancel("task_a1b2c3d4e5f6")
+print("任务已取消")
+```
+
+---
+
+## 模型管理
+
+### models.list()
+
+获取设备上所有已安装模型的信息，包括名称、大小与加载状态。
+
+```python title="列出模型"
+models = client.models.list()
+
+for model in models:
+    status = "已加载" if model.loaded else "未加载"
+    print(f"{model.id} — {model.size_gb:.1f} GB — {status}")
+```
+
+---
+
+### models.serve() 与 models.stop()
+
+```python title="加载与卸载模型"
+# 将模型加载到内存，使其可用于推理
+client.models.serve("qwen2.5:14b")
+print("模型已加载，可以开始推理")
+
+# 从内存中卸载模型，释放资源
+client.models.stop("qwen2.5:14b")
+print("模型已卸载，内存已释放")
+```
+
+---
+
+## 系统状态
+
+### system.status()
+
+查询 AgentOS 的运行状态，包括版本信息、CPU/内存/GPU 使用率。
+
+```python title="查询系统状态"
+status = client.system.status()
+
+print(f"AgentOS 版本: {status.agentos_version}")
+print(f"CPU 使用率: {status.cpu_usage_pct:.1f}%")
+print(f"内存: {status.memory.used_gb:.1f} / {status.memory.total_gb} GB")
+
+if status.gpu:
+    print(f"GPU: {status.gpu.name}")
+    print(f"显存: {status.gpu.vram_used_gb:.1f} / {status.gpu.vram_total_gb} GB")
+```
+
+---
+
+## TypeScript 完整示例
+
+```typescript title="agent_workflow.ts"
+import { AgentClient } from "@agentcomputer/sdk";
+
+const client = new AgentClient({
+  baseUrl: "http://agentcomputer.local:8080",
+  apiKey: "your_api_key_here",
+});
+
+async function runAnalysisWorkflow() {
+  // 查询系统状态
+  const status = await client.system.status();
+  console.log(`AgentOS ${status.agentosVersion} 运行中`);
+
+  // 列出可用模型
+  const models = await client.models.list();
+  const availableModel = models.find((m) => m.loaded)?.id ?? "llama3.2:8b";
+
+  // 创建分析任务
+  const task = await client.tasks.create({
+    prompt: "分析项目依赖树，找出存在安全漏洞的包并提供升级建议。",
+    model: availableModel,
+    tools: ["filesystem", "code_interpreter"],
+  });
+
+  console.log(`任务已创建: ${task.taskId}`);
+
+  // 轮询等待任务完成
+  let currentTask = task;
+  while (currentTask.status === "running" || currentTask.status === "queued") {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    currentTask = await client.tasks.get(task.taskId);
+    console.log(`任务状态: ${currentTask.status}`);
+  }
+
+  console.log("任务输出:", currentTask.output);
+}
+
+runAnalysisWorkflow().catch(console.error);
+```
+
+---
+
+## 错误处理
+
+SDK 中所有方法在遇到错误时会抛出 `AgentOSError` 异常，其中包含详细的错误码与描述信息。
+
+```python title="错误处理示例"
+from agentos_sdk import AgentClient, AgentOSError
+
+client = AgentClient(
+    base_url="http://agentcomputer.local:8080",
+    api_key="your_api_key_here",
+)
+
+try:
+    task = client.tasks.create(
+        prompt="执行分析任务",
+        model="nonexistent-model:1b",
+    )
+except AgentOSError as e:
+    print(f"错误码: {e.code}")        # 例如: MODEL_NOT_FOUND
+    print(f"错误信息: {e.message}")   # 例如: 指定模型未安装
+    print(f"HTTP 状态: {e.status}")   # 例如: 404
+```

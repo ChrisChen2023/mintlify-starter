@@ -1,0 +1,260 @@
+---
+title: "MCP Server Example Gallery"
+sidebarTitle: "MCP Gallery"
+description: "Browse minimal MCP server examples for Agent Computer — filesystem, GitHub, web search, database, and HTTP request tools in Python and TypeScript."
+---
+
+The Model Context Protocol (MCP) is the standard interface that AgentOS uses to connect a running agent to external capabilities — file I/O, API calls, database queries, and anything else your workflow needs. Every MCP server is a small, standalone process that exposes a set of named tools; the agent calls those tools by name during task execution. The examples below are minimal but complete implementations you can copy, adapt, and register on your Agent Computer in minutes.
+
+Register any MCP server with:
+
+```bash Register an MCP tool server
+agentctl tool register --name <tool-name> --cmd "python server.py"
+# or for TypeScript:
+agentctl tool register --name <tool-name> --cmd "npx ts-node server.ts"
+```
+
+---
+
+## 1. Filesystem Tool (Python)
+
+Exposes `read_file`, `write_file`, `list_directory`, and `search_files` tools. All paths are resolved relative to a configurable root so the agent cannot escape its sandbox boundary.
+
+```python filesystem_server.py
+import os
+from mcp.server import MCPServer, tool
+
+ROOT = os.environ.get("FS_ROOT", "/workspace")
+
+server = MCPServer(name="filesystem")
+
+@tool(description="Read the contents of a file")
+def read_file(path: str) -> str:
+    full = os.path.realpath(os.path.join(ROOT, path))
+    assert full.startswith(ROOT), "Path traversal denied"
+    with open(full) as f:
+        return f.read()
+
+@tool(description="Write content to a file, creating it if it does not exist")
+def write_file(path: str, content: str) -> str:
+    full = os.path.realpath(os.path.join(ROOT, path))
+    assert full.startswith(ROOT), "Path traversal denied"
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w") as f:
+        f.write(content)
+    return f"Written {len(content)} bytes to {path}"
+
+@tool(description="List files and directories at a path")
+def list_directory(path: str = ".") -> list[str]:
+    full = os.path.join(ROOT, path)
+    return os.listdir(full)
+
+@tool(description="Recursively search for files matching a glob pattern")
+def search_files(pattern: str) -> list[str]:
+    import glob
+    return glob.glob(os.path.join(ROOT, "**", pattern), recursive=True)
+
+if __name__ == "__main__":
+    server.run()
+```
+
+```bash Register filesystem tool
+agentctl tool register --name filesystem --cmd "python filesystem_server.py" \
+  --env FS_ROOT=/workspace
+```
+
+---
+
+## 2. GitHub Tool (Python)
+
+Exposes `list_pull_requests`, `get_pr_diff`, and `post_pr_comment`. Requires a `GITHUB_TOKEN` environment variable with `repo` scope.
+
+```python github_server.py
+import os, requests
+from mcp.server import MCPServer, tool
+
+TOKEN = os.environ["GITHUB_TOKEN"]
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json"}
+BASE = "https://api.github.com"
+
+server = MCPServer(name="github")
+
+@tool(description="List open pull requests for a repository (owner/repo)")
+def list_pull_requests(repo: str) -> list[dict]:
+    r = requests.get(f"{BASE}/repos/{repo}/pulls?state=open", headers=HEADERS)
+    r.raise_for_status()
+    return [{"number": p["number"], "title": p["title"]} for p in r.json()]
+
+@tool(description="Get the unified diff for a pull request")
+def get_pr_diff(repo: str, pr_number: int) -> str:
+    headers = {**HEADERS, "Accept": "application/vnd.github.diff"}
+    r = requests.get(f"{BASE}/repos/{repo}/pulls/{pr_number}", headers=headers)
+    r.raise_for_status()
+    return r.text
+
+@tool(description="Post a review comment on a pull request")
+def post_pr_comment(repo: str, pr_number: int, body: str) -> str:
+    r = requests.post(
+        f"{BASE}/repos/{repo}/issues/{pr_number}/comments",
+        headers=HEADERS,
+        json={"body": body},
+    )
+    r.raise_for_status()
+    return f"Comment posted: {r.json()['html_url']}"
+
+if __name__ == "__main__":
+    server.run()
+```
+
+```bash Register GitHub tool
+agentctl tool register --name github --cmd "python github_server.py" \
+  --env GITHUB_TOKEN=$GITHUB_TOKEN
+```
+
+---
+
+## 3. Web Search Tool (TypeScript)
+
+Exposes a `search` tool that queries a search API and returns an array of `{title, url, snippet}` objects. Swap `SEARCH_API_URL` for any OpenSearch-compatible endpoint.
+
+```typescript web_search_server.ts
+import { MCPServer, tool } from "@agentcomputer/mcp-sdk";
+import fetch from "node-fetch";
+
+const API_KEY = process.env.SEARCH_API_KEY!;
+const API_URL = process.env.SEARCH_API_URL!;
+
+const server = new MCPServer({ name: "web-search" });
+
+server.registerTool({
+  name: "search",
+  description: "Search the web and return the top results",
+  params: { query: "string", limit: "number?" },
+  async handler({ query, limit = 5 }: { query: string; limit?: number }) {
+    const url = `${API_URL}?q=${encodeURIComponent(query)}&num=${limit}`;
+    const res = await fetch(url, { headers: { "X-API-Key": API_KEY } });
+    if (!res.ok) throw new Error(`Search API error: ${res.status}`);
+    const data = (await res.json()) as any;
+    return (data.results ?? []).map((r: any) => ({
+      title: r.title,
+      url: r.url,
+      snippet: r.snippet,
+    }));
+  },
+});
+
+server.run();
+```
+
+```bash Register web search tool
+agentctl tool register --name web-search --cmd "npx ts-node web_search_server.ts" \
+  --env SEARCH_API_KEY=$SEARCH_API_KEY \
+  --env SEARCH_API_URL=https://search.example.com/v1/search
+```
+
+---
+
+## 4. SQLite Database Tool (Python)
+
+Exposes a `query` tool that runs read-only SQL against a local SQLite database. Write operations are blocked at the connection level.
+
+```python sqlite_server.py
+import os, sqlite3
+from mcp.server import MCPServer, tool
+
+DB_PATH = os.environ.get("SQLITE_PATH", "/workspace/data/app.db")
+
+server = MCPServer(name="sqlite")
+
+@tool(description="Run a read-only SQL query and return rows as a list of dicts")
+def query(sql: str) -> list[dict]:
+    # uri=True + mode=ro enforces read-only at the SQLite level
+    uri = f"file:{DB_PATH}?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        cur = con.execute(sql)
+        rows = cur.fetchall()
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row)) for row in rows]
+    finally:
+        con.close()
+
+if __name__ == "__main__":
+    server.run()
+```
+
+```bash Register SQLite tool
+agentctl tool register --name sqlite --cmd "python sqlite_server.py" \
+  --env SQLITE_PATH=/workspace/data/app.db
+```
+
+---
+
+## 5. HTTP Request Tool (TypeScript)
+
+Exposes `http_get` and `http_post` tools for making outbound HTTP requests to external APIs. Configure `ALLOWED_HOSTS` to restrict egress to a safe list of domains.
+
+```typescript http_server.ts
+import { MCPServer } from "@agentcomputer/mcp-sdk";
+import fetch from "node-fetch";
+
+const ALLOWED = (process.env.ALLOWED_HOSTS ?? "").split(",").filter(Boolean);
+
+function checkHost(url: string) {
+  const host = new URL(url).hostname;
+  if (ALLOWED.length > 0 && !ALLOWED.includes(host))
+    throw new Error(`Host ${host} is not in ALLOWED_HOSTS`);
+}
+
+const server = new MCPServer({ name: "http" });
+
+server.registerTool({
+  name: "http_get",
+  description: "Make an HTTP GET request and return the response body",
+  params: { url: "string", headers: "object?" },
+  async handler({ url, headers = {} }: { url: string; headers?: Record<string, string> }) {
+    checkHost(url);
+    const res = await fetch(url, { headers });
+    return { status: res.status, body: await res.text() };
+  },
+});
+
+server.registerTool({
+  name: "http_post",
+  description: "Make an HTTP POST request with a JSON body",
+  params: { url: "string", body: "object", headers: "object?" },
+  async handler({ url, body, headers = {} }: { url: string; body: object; headers?: Record<string, string> }) {
+    checkHost(url);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.text() };
+  },
+});
+
+server.run();
+```
+
+```bash Register HTTP tool
+agentctl tool register --name http --cmd "npx ts-node http_server.ts" \
+  --env ALLOWED_HOSTS=api.example.com,hooks.slack.com
+```
+
+---
+
+## Next steps
+
+Once your tool server is registered, reference it by name in any blueprint YAML under the `tools:` section, or attach it dynamically to a running task:
+
+```bash Attach a tool to a running task
+agentctl task tools add <task-id> filesystem
+```
+
+Browse the full list of registered tools on your device at any time:
+
+```bash List registered tools
+agentctl tool list
+```

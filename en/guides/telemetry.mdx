@@ -1,0 +1,151 @@
+---
+title: "Telemetry & Trace Capture for Agent Tasks"
+sidebarTitle: "Telemetry"
+description: "Instrument Agent tasks with chain-of-thought tracing, export spans via OpenTelemetry, and visualize traces in the AgentOS local trace UI."
+---
+
+Agent Computer captures every reasoning step, tool call, and token generation event as OpenTelemetry spans — giving you full observability into Agent behavior without any manual instrumentation. Whether you are debugging an unexpected tool call or optimizing prompt latency, every event is already recorded the moment a task runs.
+
+## What Gets Traced
+
+AgentOS automatically emits four span types for every task. Each span carries structured attributes you can filter and aggregate in any OpenTelemetry-compatible backend.
+
+| Span Name | Scope | Key Attributes |
+|---|---|---|
+| `agent.task` | Root span for the entire task | `task_id`, `model`, `prompt_tokens`, `tools_used` |
+| `agent.think` | Individual chain-of-thought step | Chain-of-thought text fragment, step index |
+| `agent.tool_call` | Single tool invocation | `tool.name`, `tool.input`, `tool.output`, `latency_ms` |
+| `llm.generate` | One LLM forward pass | `prompt`, `completion`, `model`, `tokens_in`, `tokens_out`, `ttft_ms` |
+
+A typical trace tree looks like this:
+
+```text
+agent.task [task_id=abc123, model=qwen2.5-7b-instruct]
+├── agent.think [step=1, fragment="I need to read the file first..."]
+├── agent.tool_call [tool=filesystem.read, latency_ms=12]
+│   └── llm.generate [tokens_in=512, tokens_out=128, ttft_ms=43]
+├── agent.think [step=2, fragment="The file contains three issues..."]
+├── agent.tool_call [tool=github.create_comment, latency_ms=340]
+│   └── llm.generate [tokens_in=640, tokens_out=256, ttft_ms=51]
+└── agent.think [step=3, fragment="Review complete."]
+```
+
+<Note>
+  `ttft_ms` is time-to-first-token in milliseconds — useful for identifying slow prefill stages when working with large context windows.
+</Note>
+
+## Viewing Traces Locally
+
+The built-in Trace UI runs at `http://agentcomputer.local:16686` and requires no external services. It is enabled by default on every Agent Computer device.
+
+<Steps>
+  <Step title="Check telemetry status">
+    ```bash
+    agentctl telemetry status
+    ```
+    The output shows whether the local UI is running, the current retention period, and any active OTLP export targets.
+  </Step>
+  <Step title="Find your task ID">
+    Every `agentctl task run` invocation prints a `task_id` to stdout on launch. You can also list recent tasks:
+    ```bash
+    agentctl task list --limit 20
+    ```
+  </Step>
+  <Step title="Inspect a specific trace">
+    ```bash
+    agentctl telemetry trace show <task-id>
+    ```
+    This prints a formatted span tree to your terminal. Open the Trace UI in a browser for the full interactive waterfall view.
+  </Step>
+</Steps>
+
+<Tip>
+  Bookmark `http://agentcomputer.local:16686` in your browser. The Trace UI auto-refreshes as new tasks complete and supports full-text search across all span attributes.
+</Tip>
+
+## Exporting via OpenTelemetry
+
+Forward spans to any OTLP-compatible collector — Grafana Tempo, Jaeger, Honeycomb, Datadog, or your own self-hosted pipeline — by adding an `export` block to your telemetry configuration.
+
+```yaml telemetry.yaml
+export:
+  otlp:
+    endpoint: "http://your-collector:4317"
+    protocol: grpc          # grpc | http
+    headers:
+      Authorization: "Bearer your-token"
+  batch:
+    max_export_batch_size: 512
+    schedule_delay_ms: 5000
+local_ui: true              # keep local UI enabled alongside export
+```
+
+Apply the configuration:
+
+```bash
+agentctl telemetry configure --config telemetry.yaml
+```
+
+<Note>
+  Setting `local_ui: true` alongside an OTLP export target means spans flow to both destinations simultaneously. You never have to choose between local inspection and centralized aggregation.
+</Note>
+
+## Custom Chain-of-Thought Instrumentation
+
+When you build MCP tools in Python, you can emit additional spans from inside your tool logic using the `agentcomputer.telemetry` tracer. These child spans appear nested under the parent `agent.tool_call` span in the Trace UI.
+
+<CodeGroup>
+  ```python Tool with custom spans
+  from agentcomputer.telemetry import tracer
+
+  @server.tool()
+  def analyze_code(path: str, ctx: ToolContext) -> dict:
+      with tracer.start_as_current_span("analyze_code") as span:
+          span.set_attribute("file.path", path)
+          result = _run_analysis(path)
+          span.set_attribute("issues.count", len(result["issues"]))
+          return result
+  ```
+
+  ```python Multi-step tool
+  from agentcomputer.telemetry import tracer
+
+  @server.tool()
+  def review_pull_request(repo: str, pr: int, ctx: ToolContext) -> dict:
+      with tracer.start_as_current_span("review_pull_request") as span:
+          span.set_attribute("github.repo", repo)
+          span.set_attribute("github.pr", pr)
+
+          with tracer.start_as_current_span("fetch_diff") as fetch_span:
+              diff = _fetch_diff(repo, pr)
+              fetch_span.set_attribute("diff.lines", len(diff.splitlines()))
+
+          with tracer.start_as_current_span("run_linter") as lint_span:
+              findings = _lint(diff)
+              lint_span.set_attribute("findings.count", len(findings))
+
+          return {"findings": findings}
+  ```
+</CodeGroup>
+
+<Tip>
+  Use `span.set_attribute` liberally — attribute data is indexed for search in both the local UI and OTLP backends. Storing `file.path`, `repo`, or `pr_number` makes filtering traces by context trivial.
+</Tip>
+
+## Retention & Privacy
+
+Traces are stored locally at `/var/agentcomputer/telemetry/` and never leave your device unless you configure an explicit OTLP export target. To control how long traces are kept on disk, set a retention period:
+
+```bash
+agentctl telemetry set-retention --days 30
+```
+
+Reducing the retention window is a good practice on devices with limited storage or when tasks process sensitive data. You can also purge all traces immediately:
+
+```bash
+agentctl telemetry purge --confirm
+```
+
+<Note>
+  Chain-of-thought fragments captured in `agent.think` spans may contain excerpts of your prompts and model outputs. Treat the telemetry directory with the same access controls you apply to your workspace data.
+</Note>

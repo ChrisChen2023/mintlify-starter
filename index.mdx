@@ -1,20 +1,69 @@
 ---
-title: "Introduction"
-description: "Welcome to your project"
+title: "Agent Computer Developer Portal"
+sidebarTitle: "Home"
+description: "The official developer documentation for Agent Computer — your local AI workstation with AgentOS, on-device model serving, MCP toolchain, sandbox, and blueprint packaging."
 ---
 
-Write a short description of your product here. What it does, who it's for, and what they can accomplish with it.
+Agent Computer is a local AI workstation built for developers, small AI teams, and power Agent users. It ships with AgentOS — a purpose-built operating system that orchestrates on-device large language models, routes tool calls through the MCP protocol, enforces hardware-level sandboxing, and captures full observability traces. Everything runs on your device, under your control.
 
-<Tip>
-  Ready to make this your own? Start by editing this page. Update your `docs.json` file to customize your site. Then fill out the [Quickstart](/quickstart) page.
-</Tip>
+<CardGroup cols={2}>
+  <Card title="Unboxing & Setup" icon="box-open" href="/en/quickstart/unboxing">
+    Power on, connect to your network, and provision your Agent Computer hardware in minutes.
+  </Card>
+  <Card title="Run Your First Agent" icon="rocket" href="/en/quickstart/first-agent">
+    Connect an MCP tool and run a live Agent task in under five minutes.
+  </Card>
+  <Card title="Core Architecture" icon="layer-group" href="/en/quickstart/architecture">
+    Understand the four-layer AgentOS stack: local model, inference API, orchestration, and task surface.
+  </Card>
+  <Card title="Developer Guides" icon="code" href="/en/guides/benchmark">
+    Benchmark, tune models, build MCP servers, configure sandboxes, add telemetry, and publish blueprints.
+  </Card>
+</CardGroup>
 
-<Card title="Quickstart" icon="rocket" href="/quickstart">
-  This card links to the quickstart page in your project.
-</Card>
-<Card title="Components" icon="puzzle-piece" href="https://mintlify.com/docs/components">
-  Add cards, callouts, steps, tabs, and more to design and structure your pages.
-</Card>
-<Card title="Settings" icon="gear" href="https://mintlify.com/docs/organize/settings">
-  Set your site name, branding, and navigation in the `docs.json` file.
-</Card>
+## Explore by Section
+
+<CardGroup cols={3}>
+  <Card title="Benchmark" icon="gauge-high" href="/en/guides/benchmark">
+    Measure TTFT, throughput, power draw, and agentic task completion rates.
+  </Card>
+  <Card title="Model Guide" icon="brain" href="/en/guides/model-developer">
+    Import HuggingFace / GGUF / AWQ models, tune KV cache, and fine-tune with LoRA.
+  </Card>
+  <Card title="MCP Tools" icon="plug" href="/en/guides/mcp-tool-developer">
+    Build custom MCP servers in Python or TypeScript and register them with AgentOS.
+  </Card>
+  <Card title="Sandbox" icon="shield-halved" href="/en/guides/sandbox">
+    Configure dual-layer isolation for network, filesystem, and process namespaces.
+  </Card>
+  <Card title="Telemetry" icon="chart-line" href="/en/guides/telemetry">
+    Capture Agent chain-of-thought traces and export to OpenTelemetry backends.
+  </Card>
+  <Card title="Blueprints" icon="blueprint" href="/en/guides/blueprint">
+    Package model + tools + prompts + sandbox into a distributable Blueprint YAML.
+  </Card>
+</CardGroup>
+
+## API & SDK Reference
+
+<CardGroup cols={2}>
+  <Card title="AgentOS REST API" icon="server" href="/en/reference/agentos-rest-api">
+    Manage agents, tasks, models, and sandbox via HTTP.
+  </Card>
+  <Card title="Inference API" icon="microchip" href="/en/reference/inference-api">
+    OpenAI-compatible `/v1/chat/completions` endpoint powered by on-device models.
+  </Card>
+  <Card title="Client SDK" icon="square-terminal" href="/en/reference/client-sdk">
+    Python and TypeScript SDKs for controlling AgentOS programmatically.
+  </Card>
+  <Card title="CLI Reference" icon="terminal" href="/en/reference/cli">
+    Full `agentctl` command reference for terminal-first workflows.
+  </Card>
+</CardGroup>
+
+---
+
+<Note>
+  中文文档请切换到顶部导航栏的 **中文** 标签页。
+  Switch to the **中文** tab in the top navigation for Chinese documentation.
+</Note>

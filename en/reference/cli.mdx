@@ -1,0 +1,284 @@
+---
+title: "agentctl CLI Command Reference"
+sidebarTitle: "CLI"
+description: "Complete reference for the agentctl command-line tool — manage models, tasks, sandboxes, blueprints, telemetry, and benchmarks from your terminal."
+---
+
+`agentctl` is the command-line interface for your Agent Computer. It gives you direct access to every AgentOS subsystem — you can import and serve models, launch and monitor agent tasks, configure sandbox policies, register MCP tools, package Blueprint workflows, run benchmarks, and configure telemetry, all from a single binary. It comes pre-installed on your device at `/usr/local/bin/agentctl`, and you can also install it on a remote machine with `pip install agentcomputer-cli` to control the device over the network.
+
+## Quick Reference
+
+| Command group | What it controls |
+|---|---|
+| `agentctl model` | Import, serve, configure, fine-tune, and remove models |
+| `agentctl task` | Run, list, inspect, and cancel agent tasks |
+| `agentctl sandbox` | List profiles and manage filesystem/network rules |
+| `agentctl tool` | Register and invoke MCP tool servers |
+| `agentctl blueprint` | Init, validate, pack, install, and run Blueprint workflows |
+| `agentctl bench` | Benchmark models and view performance reports |
+| `agentctl telemetry` | View traces, configure exporters, and set retention |
+
+## Global Flags
+
+These flags apply to every command:
+
+| Flag | Description |
+|---|---|
+| `--host <url>` | AgentOS host URL. Defaults to `http://agentcomputer.local:8080`. |
+| `--api-key <key>` | API key. Falls back to the `AGENTCOMPUTER_API_KEY` environment variable. |
+| `--output <format>` | Output format: `table` (default), `json`, or `yaml`. |
+| `--verbose` | Print request/response details and debug logs. |
+
+---
+
+## `agentctl model`
+
+Manage the lifecycle of on-device LLMs — from import through serving to removal.
+
+### `agentctl model list`
+List all imported models and their current serving status.
+
+```bash title="Example"
+agentctl model list
+```
+
+### `agentctl model import`
+Import a model from Hugging Face or a local file path.
+
+```bash title="From Hugging Face"
+agentctl model import --source hf --repo Qwen/Qwen2.5-7B-Instruct --name qwen2.5-7b-instruct --quant q4_k_m
+```
+```bash title="From local file"
+agentctl model import --source file --path /mnt/models/my-model.gguf --name my-model
+```
+
+| Flag | Description |
+|---|---|
+| `--source` | `hf` (Hugging Face) or `file` (local path). Required. |
+| `--repo` | HuggingFace repo ID (e.g. `Qwen/Qwen2.5-7B-Instruct`). Required when `--source hf`. |
+| `--path` | Local file path. Required when `--source file`. |
+| `--name` | Local alias for the model. Required. |
+| `--quant` | Quantization level (e.g. `q4_k_m`, `q8_0`, `f16`). |
+
+### `agentctl model serve <name>`
+Load a model into GPU memory and start accepting inference requests for it.
+
+### `agentctl model stop <name>`
+Unload a model from GPU memory, freeing VRAM for other models.
+
+### `agentctl model configure <name>`
+Adjust runtime parameters for an already-imported model.
+
+| Flag | Description |
+|---|---|
+| `--ctx-length <n>` | Context window size in tokens. |
+| `--kv-cache-type <type>` | KV cache precision: `f16`, `q8`, or `q4`. |
+| `--gpu-layers <n>` | Number of transformer layers to offload to GPU. |
+
+### `agentctl model finetune`
+Start a fine-tuning run using a configuration file.
+
+```bash title="Example"
+agentctl model finetune --config finetune-config.yaml
+```
+
+### `agentctl model remove <name>`
+Permanently delete a model from the device. This cannot be undone.
+
+---
+
+## `agentctl task`
+
+Launch agent tasks and monitor their execution from the terminal.
+
+### `agentctl task run`
+Create and immediately follow an agent task.
+
+```bash title="Example"
+agentctl task run \
+  --model qwen2.5-7b-instruct \
+  --prompt "List all TODO comments in ./src" \
+  --tool filesystem \
+  --sandbox default \
+  --stream
+```
+
+| Flag | Description |
+|---|---|
+| `--model <name>` | Model to use. Required. |
+| `--prompt <text>` | Task prompt. Required. |
+| `--tool <name>` | Tool to enable. Repeatable (e.g. `--tool filesystem --tool github`). |
+| `--sandbox <name>` | Sandbox profile name. |
+| `--stream` | Print output incrementally as the agent runs. |
+
+### `agentctl task list`
+List recently created tasks with their status and creation timestamp.
+
+### `agentctl task status <task-id>`
+Show full details for a single task, including all completed steps.
+
+### `agentctl task cancel <task-id>`
+Stop a running or pending task immediately.
+
+### `agentctl task logs <task-id>`
+Print the full log output from a completed or failed task.
+
+---
+
+## `agentctl sandbox`
+
+Configure the dual-layer sandbox that isolates agent filesystem and network access.
+
+### `agentctl sandbox list`
+List all configured sandbox profiles, including the built-in `default` profile.
+
+### `agentctl sandbox apply`
+Create or update a sandbox profile from a YAML configuration file.
+
+```bash title="Example"
+agentctl sandbox apply --config sandbox-profiles/code-review.yaml
+```
+
+### `agentctl sandbox rules list`
+List all active filesystem and network rules across all profiles.
+
+### `agentctl sandbox rules add`
+Add a new rule to the active sandbox policy.
+
+```bash title="Example"
+agentctl sandbox rules add --pattern "/etc/**" --action block
+```
+
+| Flag | Description |
+|---|---|
+| `--pattern <glob>` | File path or network host pattern. Required. |
+| `--action <action>` | `block` (deny silently), `audit` (allow but log), or `prompt` (ask the user). Required. |
+
+---
+
+## `agentctl tool`
+
+Register and manage MCP tool servers that agents can call.
+
+### `agentctl tool list`
+List all registered MCP servers and the tools each one exposes.
+
+### `agentctl tool register`
+Register a new MCP tool server.
+
+```bash title="Example"
+agentctl tool register \
+  --name file-utilities \
+  --command "python3 /opt/tools/file_tools_server.py" \
+  --transport sse
+```
+
+| Flag | Description |
+|---|---|
+| `--name <name>` | Tool server name, used as the namespace in agent prompts. Required. |
+| `--command <cmd>` | Shell command to start the server process. Required. |
+| `--transport <t>` | `stdio`, `sse`, or `websocket`. Required. |
+
+### `agentctl tool call <tool> <function> <json-args>`
+Invoke a specific tool function directly, bypassing the agent layer. Useful for testing.
+
+```bash title="Example"
+agentctl tool call file-utilities search_files '{"pattern":"*.py","directory":"./src"}'
+```
+
+### `agentctl tool remove <name>`
+Unregister a tool server. Running agents using this tool will not be affected until their next step.
+
+---
+
+## `agentctl blueprint`
+
+Package and deploy agent workflows as portable Blueprint YAML files.
+
+### `agentctl blueprint init --name <name>`
+Scaffold a new Blueprint directory with a starter `blueprint.yaml` file.
+
+### `agentctl blueprint validate <file>`
+Validate a Blueprint file against the schema without running it.
+
+### `agentctl blueprint pack <file>`
+Bundle a Blueprint and its dependencies into a distributable `.acbp` archive.
+
+| Flag | Description |
+|---|---|
+| `--sign` | Sign the package with a code-signing key. |
+| `--key <path>` | Path to the signing key file. Required when `--sign` is set. |
+
+### `agentctl blueprint install <file\|registry-ref>`
+Install a Blueprint from a local `.acbp` file or a Blueprint Registry reference (e.g. `registry.agentcomputer.dev/org/blueprint@1.2.0`).
+
+### `agentctl blueprint run <name>`
+Execute an installed Blueprint workflow by name.
+
+```bash title="Example"
+agentctl blueprint run code-review --var REPO=owner/my-repo --var BRANCH=main
+```
+
+| Flag | Description |
+|---|---|
+| `--var KEY=VALUE` | Override a Blueprint variable. Repeatable. |
+
+### `agentctl blueprint verify <file>`
+Verify the cryptographic signature of a `.acbp` archive before installing it.
+
+---
+
+## `agentctl bench`
+
+Benchmark on-device model performance and view historical results.
+
+### `agentctl bench run`
+Run a benchmark suite against a model and print a summary report.
+
+```bash title="Example"
+agentctl bench run --model qwen2.5-7b-instruct --duration 60 --suite reasoning
+```
+
+| Flag | Description |
+|---|---|
+| `--model <name>` | Model to benchmark. Required. |
+| `--duration <s>` | Test duration in seconds. Default: `30`. |
+| `--suite <name>` | Benchmark suite to run: `throughput`, `reasoning`, or `full`. |
+| `--config <file>` | Path to a custom benchmark configuration YAML. |
+
+### `agentctl bench report`
+Display historical benchmark results.
+
+```bash title="Last 5 runs"
+agentctl bench report --last 5
+```
+
+---
+
+## `agentctl telemetry`
+
+Manage OpenTelemetry trace collection, exporters, and retention.
+
+### `agentctl telemetry status`
+Show whether telemetry collection is enabled and which exporters are configured.
+
+### `agentctl telemetry configure`
+Apply a telemetry configuration file (OTLP exporter endpoints, sampling rates, etc.).
+
+```bash title="Example"
+agentctl telemetry configure --config otel-config.yaml
+```
+
+### `agentctl telemetry trace show <task-id>`
+Print the full OpenTelemetry trace for a specific task, including all spans and timing.
+
+### `agentctl telemetry set-retention --days <n>`
+Set how many days of trace data to retain on-device before automatic deletion.
+
+```bash title="Example"
+agentctl telemetry set-retention --days 30
+```
+
+<Note>
+  All `agentctl` commands respect the `AGENTCOMPUTER_HOST` and `AGENTCOMPUTER_API_KEY` environment variables, so you can configure a remote target once in your shell profile instead of passing `--host` and `--api-key` on every invocation.
+</Note>

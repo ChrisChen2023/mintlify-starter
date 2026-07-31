@@ -1,0 +1,230 @@
+---
+title: "AgentOS Client SDK: Python & TypeScript Reference"
+sidebarTitle: "Client SDK"
+description: "Python and TypeScript SDKs for controlling AgentOS remotely — create tasks, stream results, manage models, and interact with the sandbox programmatically."
+---
+
+The AgentOS Client SDK wraps the AgentOS REST API in idiomatic Python and TypeScript interfaces. Instead of hand-crafting HTTP requests, you work with typed objects, async iterators, and structured exceptions that map cleanly onto your application's error handling. Both SDKs are thin wrappers — everything they expose corresponds directly to an API endpoint documented in the [AgentOS REST API reference](/en/reference/agentos-rest-api).
+
+## Installation
+
+<CodeGroup>
+```bash pip
+pip install agentcomputer
+```
+```bash npm
+npm install @agentcomputer/sdk
+```
+</CodeGroup>
+
+---
+
+## Python SDK
+
+### `AgentClient`
+
+The entry point for all SDK operations. Instantiate once per application and reuse across calls.
+
+```python title="Initialize the client"
+from agentcomputer import AgentClient
+
+client = AgentClient(
+    base_url="http://agentcomputer.local:8080",
+    api_key="your-api-key"
+)
+```
+
+<ParamField body="base_url" type="str" required>
+  The AgentOS API base URL. Use `http://agentcomputer.local:8080` for a local device, or substitute your device's IP address when connecting remotely.
+</ParamField>
+
+<ParamField body="api_key" type="str" required>
+  Your AgentOS API key. Generate one from **Dashboard → Settings → API Keys**.
+</ParamField>
+
+---
+
+### Tasks
+
+#### `client.tasks.create()`
+
+Creates a new agent task and returns a `Task` object. The task begins running immediately in the background.
+
+<ParamField body="model" type="str" required>
+  ID of the model to use (e.g. `"qwen2.5-7b-instruct"`).
+</ParamField>
+
+<ParamField body="prompt" type="str" required>
+  The user prompt or task instruction.
+</ParamField>
+
+<ParamField body="tools" type="list[str]">
+  Tool names to make available (e.g. `["filesystem", "github"]`).
+</ParamField>
+
+<ParamField body="sandbox" type="str">
+  Sandbox profile name. Defaults to `"default"`.
+</ParamField>
+
+<ParamField body="stream" type="bool" default="false">
+  If `True`, the task is created in streaming mode. Call `task.stream()` to consume output.
+</ParamField>
+
+#### `task.stream()`
+
+Returns an `AsyncIterator[TaskChunk]` that yields output incrementally as the agent runs. Each `TaskChunk` has a `text` field (the incremental content) and a `type` field (`"text"`, `"step_start"`, or `"step_end"`).
+
+#### `task.wait()`
+
+Blocks until the task reaches a terminal state (`completed` or `failed`) and returns the final `Task` object with the `result` field populated.
+
+---
+
+### Models
+
+#### `client.models.list()`
+
+Returns a `list[Model]`. Each `Model` object has `id`, `name`, `status` (`"serving"` | `"stopped"`), and `size_gb` fields.
+
+#### `client.models.serve(model_id: str)`
+
+Starts serving the specified model. Blocks until the model is fully loaded and ready.
+
+#### `client.models.stop(model_id: str)`
+
+Stops serving the specified model, freeing GPU memory.
+
+---
+
+### System
+
+#### `client.system.status()`
+
+Returns a `SystemStatus` object with fields: `gpu_temp_celsius`, `memory_used_gb`, `memory_total_gb`, `uptime_seconds`, and `active_tasks`.
+
+---
+
+### Full Python Example
+
+```python title="create_task_and_stream.py"
+from agentcomputer import AgentClient
+from agentcomputer.exceptions import TaskFailedError, ModelNotLoadedError
+
+client = AgentClient(
+    base_url="http://agentcomputer.local:8080",
+    api_key="your-api-key"
+)
+
+try:
+    task = client.tasks.create(
+        model="qwen2.5-7b-instruct",
+        tools=["filesystem", "github"],
+        prompt="Review the latest PR in owner/repo",
+        sandbox="code-review-sandbox",
+    )
+    for chunk in task.stream():
+        print(chunk.text, end="", flush=True)
+
+except ModelNotLoadedError as e:
+    print(f"Model isn't serving yet: {e.message}")
+    print("Run: agentctl model serve qwen2.5-7b-instruct")
+
+except TaskFailedError as e:
+    print(f"Task failed: {e.message}")
+```
+
+---
+
+## TypeScript SDK
+
+### `new AgentClient(options)`
+
+```typescript title="Initialize the client"
+import { AgentClient } from "@agentcomputer/sdk";
+
+const client = new AgentClient({
+  baseUrl: "http://agentcomputer.local:8080",
+  apiKey: "your-api-key",
+});
+```
+
+<ParamField body="baseUrl" type="string" required>
+  The AgentOS API base URL.
+</ParamField>
+
+<ParamField body="apiKey" type="string" required>
+  Your AgentOS API key.
+</ParamField>
+
+---
+
+### Tasks
+
+#### `client.tasks.create(options)` → `Promise<Task>`
+
+Creates a task. Accepts `model`, `prompt`, `tools`, and `sandbox` with the same semantics as the Python SDK.
+
+#### `client.tasks.stream(taskId)` → `AsyncIterable<TaskChunk>`
+
+Opens a streaming connection for the given task ID and yields `TaskChunk` objects. Use a `for await` loop to consume output.
+
+---
+
+### Models
+
+#### `client.models.list()` → `Promise<Model[]>`
+
+Returns the list of available models and their serving status.
+
+---
+
+### Full TypeScript Example
+
+```typescript title="createTaskAndStream.ts"
+import { AgentClient, TaskFailedError, ModelNotLoadedError } from "@agentcomputer/sdk";
+
+const client = new AgentClient({
+  baseUrl: "http://agentcomputer.local:8080",
+  apiKey: "your-api-key",
+});
+
+try {
+  const task = await client.tasks.create({
+    model: "qwen2.5-7b-instruct",
+    tools: ["filesystem", "github"],
+    prompt: "Review the latest PR in owner/repo",
+    sandbox: "code-review-sandbox",
+  });
+
+  for await (const chunk of client.tasks.stream(task.taskId)) {
+    if (chunk.text) process.stdout.write(chunk.text);
+  }
+} catch (err) {
+  if (err instanceof ModelNotLoadedError) {
+    console.error("Model isn't serving yet:", err.message);
+  } else if (err instanceof TaskFailedError) {
+    console.error("Task failed:", err.message);
+  } else {
+    throw err;
+  }
+}
+```
+
+---
+
+## Error Handling Reference
+
+Both SDKs throw typed exceptions that map to the underlying HTTP error codes.
+
+| Exception | HTTP Status | When it's thrown |
+|---|---|---|
+| `AuthenticationError` | `401` | Invalid or missing API key |
+| `NotFoundError` | `404` | Task ID, model ID, or sandbox profile doesn't exist |
+| `TaskFailedError` | — | Task reached `"failed"` terminal state |
+| `ModelNotLoadedError` | `503` | The requested model isn't currently being served |
+| `RateLimitError` | `429` | Too many concurrent tasks are running |
+| `AgentComputerError` | 5xx | Unexpected server-side error (base class for all SDK errors) |
+
+<Tip>
+  All exceptions inherit from `AgentComputerError` (Python) or `AgentComputerError` (TypeScript), so you can catch that base class as a catch-all and then inspect the `code` property to branch on specific conditions.
+</Tip>

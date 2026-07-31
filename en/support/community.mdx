@@ -1,0 +1,43 @@
+---
+title: "Agent Computer Community & Support Resources"
+sidebarTitle: "Community"
+description: "Get help with Agent Computer through GitHub Discussions, Discord, official documentation, and direct support — plus how to report bugs and request features."
+---
+
+Agent Computer is built in the open, and we want you to feel supported at every stage — whether you are unboxing your device for the first time, writing a custom blueprint, or debugging a subtle inference issue at 2 AM. Use the resources below to get answers, share what you have built, and shape the direction of the product.
+
+<CardGroup cols={2}>
+  <Card title="GitHub Discussions" icon="github" href="https://github.com/agentcomputer/agentOS/discussions">
+    The primary place for bug reports, feature requests, and in-depth technical questions. Search before opening a new thread — your question may already have an answer. Tag your post with `bug`, `feature-request`, or `question` to help the team triage it quickly.
+  </Card>
+  <Card title="Discord Community" icon="discord" href="https://discord.gg/agentcomputer">
+    Join the Agent Computer Discord for real-time conversation. The **#general** channel is a good starting point; **#dev-help** is watched by both the core team and experienced community members; **#blueprints** is where people share, discuss, and co-develop custom blueprint packages.
+  </Card>
+  <Card title="Official Documentation" icon="book-open" href="https://docs.agentcomputer.dev">
+    This site is the authoritative reference for all Agent Computer hardware, AgentOS, the `agentctl` CLI, the Client SDKs, and the MCP toolchain. Use the search bar (⌘K / Ctrl+K) to find any page instantly.
+  </Card>
+  <Card title="Enterprise Support" icon="headset" href="mailto:enterprise@agentcomputer.dev">
+    Enterprise customers receive a dedicated support channel, guaranteed response SLAs, and access to the engineering team for integration consulting. Email **enterprise@agentcomputer.dev** to discuss your requirements or escalate a critical issue.
+  </Card>
+</CardGroup>
+
+## Reporting bugs
+
+Before you open a bug report, collect a full diagnostic bundle from your device. This gives the team everything they need to reproduce your issue without lengthy back-and-forth:
+
+```bash Collect a diagnostic bundle
+agentctl debug dump --output ~/agentcomputer-debug-$(date +%Y%m%d).tar.gz
+```
+
+The bundle includes AgentOS logs, loaded model metadata, sandbox configuration, recent task traces, and hardware telemetry — no user data or model weights are included. Attach the `.tar.gz` to your GitHub Discussion or support ticket.
+
+## Contributing blueprints to the registry
+
+If you have built a blueprint that solves a problem others are likely to share, we encourage you to submit it to the official registry:
+
+1. Fork the [agentcomputer/blueprints](https://github.com/agentcomputer/blueprints) repository on GitHub.
+2. Add your blueprint YAML under `community/<your-name>/<blueprint-name>.yaml` with a `README.md` explaining what it does, its requirements, and how to configure it.
+3. Open a pull request — the team reviews every community submission for security, quality, and completeness before merging.
+4. Once merged, your blueprint is installable by anyone with `agentctl blueprint install community/<your-name>/<blueprint-name>`.
+
+See the [Blueprint Authoring Guide](/en/blueprints/overview) for the full YAML schema reference and signing instructions.

@@ -1,0 +1,141 @@
+---
+title: "Benchmark Your Agent Computer: Performance & Agentic Tasks"
+sidebarTitle: "Benchmark"
+description: "Measure your Agent Computer's model throughput, TTFT, power draw, and agentic task completion rates using the built-in benchmark toolkit."
+---
+
+Understanding how your Agent Computer performs under real workloads is essential before you commit to a model, configure your thermal budget, or plan multi-step agentic pipelines. The built-in benchmark toolkit gives you reproducible numbers across three dimensions: raw inference speed, hardware efficiency, and end-to-end agentic task success rates — so you can make data-driven decisions about which model to run, how aggressively to quantize it, and how many parallel agent tasks your device can sustain.
+
+## System-Level Throughput Benchmarks
+
+Use `agentctl bench run` to measure the core inference metrics of any loaded model. The command streams live stats during the run and writes a structured report when it finishes.
+
+<Steps>
+  <Step title="Run a throughput benchmark">
+    Specify the model, a run duration, and an output format. A two-minute run is enough to capture sustained throughput and stable thermal readings.
+
+    ```bash
+    agentctl bench run --model qwen2.5-7b-instruct --duration 120s --report json
+    ```
+  </Step>
+
+  <Step title="Review the JSON report">
+    The report is written to `~/.agentcomputer/bench/results/` and printed to stdout when `--report json` is set.
+
+    ```json bench-result.json
+    {
+      "model": "qwen2.5-7b-instruct",
+      "ttft_ms": 142,
+      "tokens_per_sec": 58.4,
+      "power_watts": 38.2,
+      "temp_celsius": 71.5,
+      "vram_used_gb": 5.9
+    }
+    ```
+
+    | Field | What it measures |
+    |---|---|
+    | `ttft_ms` | Time to First Token in milliseconds |
+    | `tokens_per_sec` | Sustained decode throughput |
+    | `power_watts` | Average board power draw during the run |
+    | `temp_celsius` | Peak die temperature |
+    | `vram_used_gb` | Peak VRAM consumption |
+  </Step>
+</Steps>
+
+<Tip>
+  Run benchmarks with your device plugged in and cooling vents clear. Thermal throttling mid-run will skew `tokens_per_sec` results and hide your device's true peak throughput.
+</Tip>
+
+## Agentic Task Completion Benchmarks
+
+Throughput numbers tell you how fast a model generates tokens, but agentic benchmarks tell you how well it actually solves problems. AgentOS ships with built-in support for **SWE-bench** (software engineering tasks) and **GAIA** (general AI assistant tasks).
+
+<CodeGroup>
+  ```bash SWE-bench Lite
+  # Run SWE-bench lite subset
+  agentctl bench run --suite swe-bench-lite --model qwen2.5-7b-instruct
+  ```
+
+  ```bash GAIA Level 1
+  # Run GAIA level-1
+  agentctl bench run --suite gaia-l1 --model qwen2.5-7b-instruct \
+    --tool filesystem \
+    --tool web-search
+  ```
+</CodeGroup>
+
+**SWE-bench Lite** presents the agent with real GitHub issues and asks it to produce a code patch that makes the failing tests pass. It measures whether your model can read a codebase, reason about a bug, and write correct code — the core loop for software-engineering agents.
+
+**GAIA Level 1** presents multi-step reasoning tasks that require tool use (web search, file reading, calculations). It measures general agentic capability and is a strong signal for how well a model will perform in open-ended assistant workflows.
+
+A completed suite run prints a summary to the terminal:
+
+```text Sample suite report
+Suite:        swe-bench-lite
+Model:        qwen2.5-7b-instruct
+Tasks run:    50
+Resolved:     19 / 50  (38.0%)
+Avg time/task: 84s
+Avg tokens/task: 6,240
+Report saved: ~/.agentcomputer/bench/results/swe-bench-lite-20250601-143200.json
+```
+
+<Note>
+  SWE-bench and GAIA task files are downloaded on first run and cached locally. Ensure your Agent Computer has internet access or pre-stage the task bundles with `agentctl bench fetch --suite swe-bench-lite`.
+</Note>
+
+## Custom Benchmark Toolkit
+
+You can define your own task sets to benchmark domain-specific agent behavior — code review, document Q&A, security analysis, or anything else your workflow demands.
+
+<Steps>
+  <Step title="Write a benchmark config">
+    Declare the suite name, model, required tools, and a list of tasks. Each task specifies a prompt, expected keywords that must appear in the agent's response, and a per-task timeout.
+
+    ```yaml benchmark.yaml
+    suite: my-code-review
+    model: qwen2.5-7b-instruct
+    tools:
+      - filesystem
+      - github
+    tasks:
+      - id: task-001
+        prompt: "Review the diff in /workspace/pr.diff and list all security issues"
+        expected_keywords: ["injection", "XSS", "sanitize"]
+        timeout_s: 120
+    ```
+  </Step>
+
+  <Step title="Run the custom suite">
+    Pass your config file to `agentctl bench run`.
+
+    ```bash
+    agentctl bench run --config benchmark.yaml
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  Add `expected_keywords` for each task to get a pass/fail signal rather than relying on manual review. The benchmark runner checks for keyword presence in the agent's final response and marks tasks accordingly.
+</Tip>
+
+## Viewing Reports
+
+List your most recent benchmark runs and open any saved report directly from the CLI or the Dashboard.
+
+<CodeGroup>
+  ```bash CLI
+  # Show the five most recent benchmark reports
+  agentctl bench report --last 5
+  ```
+
+  ```text Sample output
+  ID                              SUITE              MODEL                    SCORE   DATE
+  swe-bench-lite-20250601-143200  swe-bench-lite     qwen2.5-7b-instruct      38.0%   2025-06-01 14:32
+  gaia-l1-20250601-120015        gaia-l1            qwen2.5-7b-instruct      62.0%   2025-06-01 12:00
+  throughput-20250531-091200     throughput         qwen2.5-7b-instruct      —       2025-05-31 09:12
+  ```
+</CodeGroup>
+
+You can also open the **Dashboard → Benchmark** panel to compare runs side-by-side, filter by model or suite, and export CSV data for longer-term tracking. The panel plots `tokens_per_sec` and task completion rate on a shared timeline so you can correlate a firmware update or quantization change with a shift in both metrics at once.

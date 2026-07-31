@@ -1,72 +1,136 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mintlify Starter Kit",
+  "theme": "aspen",
+  "name": "Agent Computer",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#ef7025",
+    "light": "#eec9bc",
+    "dark": "#4fa1ab"
   },
   "favicon": "/favicon.svg",
-  "navigation": {
-    "pages": [
-      {
-        "group": "Getting Started",
-        "pages": [
-          "index",
-          "quickstart"
-        ]
-      }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
   "logo": {
     "light": "/logo/light.svg",
     "dark": "/logo/dark.svg"
   },
   "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
     "primary": {
       "type": "button",
-      "label": "Dashboard",
-      "href": "https://app.mintlify.com"
+      "label": "Get Device",
+      "href": "https://agentcomputer.ai"
     }
   },
-  "contextual": {
-    "options": [
-      "copy",
-      "view",
-      "chatgpt",
-      "claude",
-      "perplexity",
-      "mcp",
-      "cursor",
-      "vscode"
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "English",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "en/introduction",
+              "en/quickstart/unboxing",
+              "en/quickstart/first-agent",
+              "en/quickstart/architecture"
+            ]
+          },
+          {
+            "group": "Developer Guides",
+            "pages": [
+              "en/guides/benchmark",
+              "en/guides/model-developer",
+              "en/guides/mcp-tool-developer",
+              "en/guides/sandbox",
+              "en/guides/telemetry",
+              "en/guides/blueprint"
+            ]
+          },
+          {
+            "group": "API Reference",
+            "pages": [
+              "en/reference/agentos-rest-api",
+              "en/reference/inference-api",
+              "en/reference/client-sdk",
+              "en/reference/mcp-sdk",
+              "en/reference/cli"
+            ]
+          },
+          {
+            "group": "Blueprints & Examples",
+            "pages": [
+              "en/blueprints/overview",
+              "en/blueprints/code-review-agent",
+              "en/blueprints/report-agent",
+              "en/blueprints/mcp-gallery"
+            ]
+          },
+          {
+            "group": "Support",
+            "pages": [
+              "en/support/changelog",
+              "en/support/troubleshooting",
+              "en/support/community"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "中文",
+        "groups": [
+          {
+            "group": "快速开始",
+            "pages": [
+              "zh/introduction",
+              "zh/quickstart/unboxing",
+              "zh/quickstart/first-agent",
+              "zh/quickstart/architecture"
+            ]
+          },
+          {
+            "group": "开发者指南",
+            "pages": [
+              "zh/guides/benchmark",
+              "zh/guides/model-developer",
+              "zh/guides/mcp-tool-developer",
+              "zh/guides/sandbox",
+              "zh/guides/telemetry",
+              "zh/guides/blueprint"
+            ]
+          },
+          {
+            "group": "API 参考",
+            "pages": [
+              "zh/reference/agentos-rest-api",
+              "zh/reference/inference-api",
+              "zh/reference/client-sdk",
+              "zh/reference/mcp-sdk",
+              "zh/reference/cli"
+            ]
+          },
+          {
+            "group": "蓝图与示例",
+            "pages": [
+              "zh/blueprints/overview",
+              "zh/blueprints/code-review-agent",
+              "zh/blueprints/report-agent",
+              "zh/blueprints/mcp-gallery"
+            ]
+          },
+          {
+            "group": "支持与社区",
+            "pages": [
+              "zh/support/changelog",
+              "zh/support/troubleshooting",
+              "zh/support/community"
+            ]
+          }
+        ]
+      }
     ]
   },
   "footer": {
     "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
+      "github": "https://github.com/agentcomputer",
+      "x": "https://x.com/agentcomputer"
     }
   }
 }

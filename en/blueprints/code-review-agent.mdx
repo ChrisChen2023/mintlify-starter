@@ -1,0 +1,161 @@
+---
+title: "Code Review Agent Blueprint: Automated 24/7 PR Reviews"
+sidebarTitle: "Code Review Agent"
+description: "Deploy the Agent Computer code review blueprint to run automated GitHub PR reviews around the clock using a local LLM, filesystem tools, and a GitHub MCP server."
+---
+
+The Code Review Agent blueprint turns your Agent Computer into a tireless pull-request reviewer. Once deployed, it polls your GitHub repository on a configurable schedule, fetches the diff of every open or newly-updated PR, and posts a structured review comment covering security vulnerabilities, logic errors, and code style — all powered by a local LLM that never sends your code to an external service.
+
+## What it does
+
+- Polls a GitHub repository for open or recently-updated pull requests
+- Fetches the full diff for each PR via the GitHub MCP tool
+- Runs the diff through a local code-review prompt on your on-device LLM
+- Posts a structured review comment with sections for **Security**, **Logic**, and **Style**
+- Optionally requests changes or approves the PR based on a configurable severity threshold
+- Emits an OpenTelemetry trace for every review so you can audit decisions
+
+## Requirements
+
+- Agent Computer with **≥ 8 GB VRAM** (16 GB recommended for large diffs)
+- AgentOS **v1.2.0** or later
+- A GitHub **personal access token** (PAT) with `repo` and `pull_requests:write` scopes
+
+## Installation and configuration
+
+<Steps>
+  <Step title="Install the blueprint">
+    Pull the signed blueprint from the official registry:
+
+    ```bash Install code-review-agent
+    agentctl blueprint install agentcomputer/code-review-agent
+    ```
+  </Step>
+
+  <Step title="Configure your variables">
+    Set your GitHub credentials, target repository, and polling interval:
+
+    ```bash Configure code-review-agent
+    agentctl blueprint configure code-review-agent \
+      --var GITHUB_TOKEN=ghp_xxxxxxxxxxxx \
+      --var GITHUB_REPO=owner/repo \
+      --var REVIEW_SCHEDULE="*/15 * * * *"
+    ```
+
+    <Note>
+      The `REVIEW_SCHEDULE` variable accepts any valid cron expression. The default `*/15 * * * *` polls every 15 minutes. Set it to `*/5 * * * *` for near-real-time reviews on active repositories.
+    </Note>
+  </Step>
+
+  <Step title="Review the blueprint YAML">
+    The installed blueprint lives at `~/.agentcomputer/blueprints/code-review-agent.yaml`. Here is the annotated full listing:
+
+    ```yaml code-review-agent.yaml
+    apiVersion: agentcomputer.dev/v1
+    kind: Blueprint
+    metadata:
+      name: code-review-agent
+      version: 1.2.0
+      description: "Automated GitHub PR code review agent"
+
+    model:
+      # Use the on-device code-optimised model
+      id: agentcomputer/codellama-13b-q4
+      ctx_length: 16384
+      temperature: 0.2          # Low temperature for deterministic review output
+
+    tools:
+      - name: github
+        source: agentcomputer/mcp-github
+        version: ">=1.0.0"
+        env:
+          GITHUB_TOKEN: "${GITHUB_TOKEN}"
+
+      - name: filesystem
+        source: agentcomputer/mcp-filesystem
+        version: ">=1.0.0"
+        options:
+          root: /workspace        # Scoped to workspace — cannot escape sandbox
+
+    sandbox:
+      profile: strict
+      network:
+        mode: filtered
+        allowed_hosts:
+          - api.github.com        # Only outbound traffic to GitHub API is permitted
+      resources:
+        vram_mb: 8192
+        cpu_cores: 4
+
+    schedule:
+      cron: "${REVIEW_SCHEDULE}"  # Injected at configure time
+
+    agent:
+      system_prompt: |
+        You are a senior software engineer performing a thorough code review.
+        For each pull request diff provided, output a structured review with
+        three sections: Security, Logic, and Style. Be concise and actionable.
+        Severity levels: critical, warning, info.
+      vars:
+        - GITHUB_TOKEN
+        - GITHUB_REPO
+        - REVIEW_SCHEDULE
+        - PR_NUMBER           # Optional — used for one-shot runs
+    ```
+  </Step>
+
+  <Step title="Run a one-shot review">
+    Test the agent against a specific PR before enabling continuous mode:
+
+    ```bash Run a one-shot review
+    agentctl blueprint run code-review-agent --var PR_NUMBER=42
+    ```
+
+    The agent fetches PR #42, generates the review, and posts the comment to GitHub. You should see the review appear on the PR within seconds.
+
+    <Tip>
+      Omit `--var PR_NUMBER` when running in continuous mode — the agent will discover and review all open PRs automatically.
+    </Tip>
+  </Step>
+
+  <Step title="Enable continuous mode">
+    Start the agent as a persistent background service that runs on the configured cron schedule:
+
+    ```bash Enable continuous mode
+    agentctl blueprint start code-review-agent
+    ```
+
+    To stop it:
+
+    ```bash Stop the agent
+    agentctl blueprint stop code-review-agent
+    ```
+  </Step>
+
+  <Step title="View review output and traces">
+    Stream live logs from the running agent:
+
+    ```bash Stream agent logs
+    agentctl blueprint logs code-review-agent --follow
+    ```
+
+    Open the local Trace UI to inspect the full reasoning trace for any review:
+
+    ```bash Open the Trace UI
+    agentctl telemetry ui
+    # Then navigate to http://agentcomputer.local:16686
+    ```
+
+    Each trace shows the exact tool calls made, tokens consumed, and the final review text before it was posted to GitHub.
+  </Step>
+</Steps>
+
+## Customising the review prompt
+
+You can override the default system prompt by editing the blueprint YAML directly:
+
+```bash Edit the blueprint
+agentctl blueprint edit code-review-agent
+```
+
+This opens the YAML in your `$EDITOR`. Modify the `agent.system_prompt` field to focus the review on your team's specific standards — for example, enforcing a particular naming convention or checking for compliance with an internal security policy.

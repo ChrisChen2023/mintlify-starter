@@ -1,0 +1,278 @@
+---
+title: "AgentOS REST API 参考：系统、任务与沙箱管理"
+sidebarTitle: "AgentOS API"
+description: "AgentOS REST API 完整参考手册，涵盖 Agent 任务、模型管理、沙箱控制与系统状态查询接口。"
+---
+
+AgentOS REST API 提供对 Agent Computer 核心功能的完整程序化访问能力，包括任务的创建与管理、本地模型的加载与卸载、沙箱环境的配置，以及设备健康状态的实时查询。所有请求均通过本地网络发起，数据不经过任何外部服务器，确保隐私与安全。
+
+## 认证与基础信息
+
+所有 API 请求须在请求头中携带 Bearer Token 进行身份验证。API Key 可在 AgentOS 控制台的「设置 → API 密钥」页面生成与管理。
+
+| 项目 | 值 |
+|------|----|
+| 基础 URL | `http://agentcomputer.local:8080` |
+| 认证方式 | `Authorization: Bearer <api_key>` |
+| 内容类型 | `application/json` |
+
+```bash title="认证请求示例"
+curl http://agentcomputer.local:8080/v1/tasks \
+  -H "Authorization: Bearer your_api_key_here" \
+  -H "Content-Type: application/json"
+```
+
+---
+
+## 任务管理
+
+任务（Task）是 AgentOS 中的核心执行单元。每个任务封装一条指令、所用模型及运行时配置，并在沙箱中独立执行。
+
+### 创建任务
+
+<ParamField path="POST /v1/tasks" type="endpoint">
+  创建并立即提交一个新的 Agent 任务。
+</ParamField>
+
+**请求参数**
+
+<ParamField body="prompt" type="string" required>
+  发送给 Agent 的自然语言指令，描述需要完成的任务目标。
+</ParamField>
+
+<ParamField body="model" type="string" required>
+  用于执行此任务的本地模型名称，例如 `llama3.2:8b`。
+</ParamField>
+
+<ParamField body="sandbox" type="object">
+  沙箱运行时配置，包含 `filesystem`（文件系统挂载路径）与 `network`（网络访问策略）字段。
+</ParamField>
+
+<ParamField body="tools" type="array">
+  任务可调用的 MCP 工具列表，每项为工具名称字符串。
+</ParamField>
+
+<ParamField body="stream" type="boolean" default="false">
+  是否以服务器推送事件（SSE）流式返回任务输出。
+</ParamField>
+
+```bash title="创建任务"
+curl -X POST http://agentcomputer.local:8080/v1/tasks \
+  -H "Authorization: Bearer your_api_key_here" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "分析 /data/sales.csv 并生成月度摘要报告",
+    "model": "llama3.2:8b",
+    "tools": ["filesystem", "code_interpreter"],
+    "stream": false
+  }'
+```
+
+**响应字段**
+
+<ResponseField name="task_id" type="string">
+  系统为该任务分配的唯一标识符，可用于后续查询与操作。
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  任务当前状态，枚举值：`queued`（排队中）、`running`（执行中）、`completed`（已完成）、`failed`（已失败）。
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  任务创建时间，ISO 8601 格式的 UTC 时间戳。
+</ResponseField>
+
+<ResponseField name="output" type="string">
+  任务完成后的文本输出。任务尚未完成时此字段为 `null`。
+</ResponseField>
+
+```json title="成功响应示例"
+{
+  "task_id": "task_a1b2c3d4e5f6",
+  "status": "queued",
+  "model": "llama3.2:8b",
+  "created_at": "2025-01-15T09:30:00Z",
+  "output": null
+}
+```
+
+---
+
+### 查询任务状态
+
+<ParamField path="GET /v1/tasks/{task_id}" type="endpoint">
+  根据任务 ID 获取任务的当前状态与完整输出。
+</ParamField>
+
+```bash title="查询任务"
+curl http://agentcomputer.local:8080/v1/tasks/task_a1b2c3d4e5f6 \
+  -H "Authorization: Bearer your_api_key_here"
+```
+
+---
+
+### 列出所有任务
+
+<ParamField path="GET /v1/tasks" type="endpoint">
+  分页返回历史任务列表，支持按状态过滤。
+</ParamField>
+
+<ParamField query="status" type="string">
+  按状态过滤，可选值：`queued`、`running`、`completed`、`failed`。
+</ParamField>
+
+<ParamField query="limit" type="integer" default="20">
+  每页返回的最大任务数量，范围 1–100。
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  分页偏移量，用于翻页查询。
+</ParamField>
+
+---
+
+### 终止任务
+
+<ParamField path="DELETE /v1/tasks/{task_id}" type="endpoint">
+  强制终止指定的运行中任务。已完成任务无法终止。
+</ParamField>
+
+```bash title="终止任务"
+curl -X DELETE http://agentcomputer.local:8080/v1/tasks/task_a1b2c3d4e5f6 \
+  -H "Authorization: Bearer your_api_key_here"
+```
+
+---
+
+## 模型管理
+
+### 列出已安装模型
+
+<ParamField path="GET /v1/models" type="endpoint">
+  返回设备上所有已安装模型的列表及元数据。
+</ParamField>
+
+<ResponseField name="id" type="string">
+  模型的唯一标识符，格式为 `name:tag`，例如 `llama3.2:8b`。
+</ResponseField>
+
+<ResponseField name="size_gb" type="number">
+  模型文件在磁盘上占用的存储空间，单位为 GB。
+</ResponseField>
+
+<ResponseField name="loaded" type="boolean">
+  模型是否当前已加载至内存/显存，处于就绪状态。
+</ResponseField>
+
+```bash title="列出模型"
+curl http://agentcomputer.local:8080/v1/models \
+  -H "Authorization: Bearer your_api_key_here"
+```
+
+---
+
+### 加载模型
+
+<ParamField path="POST /v1/models/{model_id}/load" type="endpoint">
+  将指定模型加载到内存，使其可用于任务推理。
+</ParamField>
+
+---
+
+### 卸载模型
+
+<ParamField path="POST /v1/models/{model_id}/unload" type="endpoint">
+  从内存中卸载指定模型，释放 RAM 与显存资源。
+</ParamField>
+
+---
+
+## 沙箱管理
+
+### 获取沙箱状态
+
+<ParamField path="GET /v1/sandbox" type="endpoint">
+  返回当前沙箱环境的配置与运行状态，包括文件系统挂载点、网络策略和资源限制。
+</ParamField>
+
+<ResponseField name="filesystem.mounts" type="array">
+  已挂载路径列表，每项包含 `host_path`（宿主机路径）与 `container_path`（容器内路径）。
+</ResponseField>
+
+<ResponseField name="network.policy" type="string">
+  网络访问策略，`isolated`（完全隔离）或 `filtered`（白名单过滤）。
+</ResponseField>
+
+---
+
+### 重置沙箱
+
+<ParamField path="POST /v1/sandbox/reset" type="endpoint">
+  清空沙箱工作目录并重置所有运行时状态，不影响已挂载的宿主机目录。
+</ParamField>
+
+```bash title="重置沙箱"
+curl -X POST http://agentcomputer.local:8080/v1/sandbox/reset \
+  -H "Authorization: Bearer your_api_key_here"
+```
+
+---
+
+## 系统状态
+
+### 查询系统信息
+
+<ParamField path="GET /v1/system/status" type="endpoint">
+  返回 AgentOS 版本、硬件资源使用情况与设备健康状态。
+</ParamField>
+
+<ResponseField name="agentos_version" type="string">
+  当前运行的 AgentOS 版本号，例如 `1.2.0`。
+</ResponseField>
+
+<ResponseField name="cpu_usage_pct" type="number">
+  当前 CPU 使用率百分比（0–100）。
+</ResponseField>
+
+<ResponseField name="memory.used_gb" type="number">
+  当前已使用的系统内存，单位 GB。
+</ResponseField>
+
+<ResponseField name="gpu.vram_used_gb" type="number">
+  当前已占用的 GPU 显存，单位 GB。若无 GPU 则为 `null`。
+</ResponseField>
+
+```bash title="查询系统状态"
+curl http://agentcomputer.local:8080/v1/system/status \
+  -H "Authorization: Bearer your_api_key_here"
+```
+
+```json title="系统状态响应"
+{
+  "agentos_version": "1.2.0",
+  "cpu_usage_pct": 34.2,
+  "memory": {
+    "total_gb": 64,
+    "used_gb": 28.5
+  },
+  "gpu": {
+    "name": "NVIDIA RTX 4090",
+    "vram_total_gb": 24,
+    "vram_used_gb": 18.2
+  },
+  "uptime_seconds": 86400
+}
+```
+
+---
+
+## 错误码说明
+
+| HTTP 状态码 | 含义 |
+|-------------|------|
+| `400` | 请求参数格式错误或缺少必填字段 |
+| `401` | API Key 无效或未提供认证信息 |
+| `404` | 指定的资源（任务/模型/沙箱）不存在 |
+| `409` | 操作冲突，例如尝试加载已加载的模型 |
+| `429` | 请求频率超出限制 |
+| `500` | AgentOS 内部错误，请查看系统日志 |

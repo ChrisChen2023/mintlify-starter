@@ -1,0 +1,179 @@
+---
+title: "自动化报表 Agent 蓝图：定时数据摘要生成"
+sidebarTitle: "报表 Agent"
+description: "使用报表 Agent 蓝图，从本地数据文件或数据库自动生成结构化分析报告，并按计划保存或推送。"
+---
+
+报表 Agent 蓝图利用本地大模型的数据理解与分析能力，从您指定的数据源（CSV 文件、JSON 数据、SQLite 数据库等）自动提取洞察并生成结构化报告。您可以设定定时计划让它每天、每周或每月自动运行，生成的报告保存到本地目录，也可通过 MCP 工具推送到 Slack 频道或发送邮件通知。
+
+## 功能说明
+
+报表 Agent 支持以下核心功能：
+
+- **多数据源接入**：支持 CSV、JSON、Excel 文件与 SQLite 数据库
+- **智能摘要生成**：自动识别数据趋势、异常值与关键指标
+- **结构化输出**：生成包含图表描述、数据表格与文字摘要的 Markdown 报告
+- **定时自动运行**：通过 cron 表达式配置执行频率
+- **多渠道分发**：支持保存到本地文件、发送到 Slack 或邮件通知
+
+## 前置要求
+
+- Agent Computer 已安装并正常运行 AgentOS
+- 已安装 `llama3.2:8b` 或更强的本地模型（推荐 14B 以上用于复杂分析）
+- 数据文件已放置在沙箱可访问的目录下
+
+## 安装与配置
+
+**第一步：准备数据目录**
+
+```bash title="准备数据目录"
+mkdir -p ~/agentcomputer/data/reports
+mkdir -p ~/agentcomputer/data/output
+```
+
+**第二步：将数据文件放入数据目录**
+
+```bash title="放置数据文件"
+cp ~/Downloads/sales_data.csv ~/agentcomputer/data/
+cp ~/Downloads/user_metrics.json ~/agentcomputer/data/
+```
+
+**第三步：应用报表 Agent 蓝图**
+
+```bash title="应用蓝图"
+agentctl blueprint apply ./blueprints/report-agent.yaml
+```
+
+---
+
+## 蓝图 YAML 完整配置
+
+```yaml title="blueprints/report-agent.yaml"
+blueprint:
+  name: report-agent
+  version: "1.0.0"
+  description: "定时从本地数据源生成结构化分析报告的 Agent"
+
+model:
+  name: llama3.2:8b
+  temperature: 0.2       # 低温度确保报告内容的准确性
+  max_tokens: 8192       # 较大的 token 限制以支持完整报告生成
+
+tools:
+  - filesystem           # 读取数据文件与写入报告
+  - code_interpreter     # 数据计算与统计分析
+  - sqlite               # 可选：查询 SQLite 数据库
+
+sandbox:
+  filesystem:
+    mounts:
+      - host: ~/agentcomputer/data
+        container: /data
+        readonly: true   # 数据目录只读，防止意外修改
+      - host: ~/agentcomputer/data/output
+        container: /output
+        readonly: false  # 输出目录可写
+  network:
+    policy: isolated     # 完全隔离网络，确保数据安全
+
+task:
+  prompt: |
+    你是一位专业的数据分析师，负责生成每日业务分析报告。
+
+    数据位置：/data/
+    报告输出目录：/output/
+
+    请按以下步骤执行：
+    1. 列出 /data/ 目录下的所有数据文件
+    2. 读取并理解各数据文件的结构与内容
+    3. 对数据进行以下分析：
+       - 计算关键指标的汇总统计（总量、均值、最大/最小值）
+       - 识别数据中的趋势与异常值
+       - 对比今日数据与历史均值的偏差
+    4. 生成一份包含以下章节的 Markdown 报告：
+       ## 执行摘要
+       ## 关键指标
+       ## 趋势分析
+       ## 异常提示
+       ## 数据明细表
+    5. 将报告保存至 /output/report_${DATE}.md
+
+    报告语言：中文
+    日期格式：YYYY-MM-DD
+
+trigger:
+  type: schedule
+  cron: "0 8 * * *"     # 每天早上 8:00 自动运行
+```
+
+---
+
+## 运行模式
+
+### 立即生成报告
+
+手动触发一次报告生成，用于测试配置或按需生成：
+
+```bash title="立即生成"
+agentctl task run \
+  --blueprint report-agent \
+  --env DATE=$(date +%Y-%m-%d)
+```
+
+### 启动定时服务
+
+启动后台定时服务，按 cron 计划自动运行：
+
+```bash title="启动定时服务"
+# 启动报表服务
+agentctl blueprint start report-agent
+
+# 查看服务状态与下次执行时间
+agentctl blueprint status report-agent
+
+# 停止定时服务
+agentctl blueprint stop report-agent
+```
+
+### 自定义数据源
+
+通过环境变量动态指定数据文件路径：
+
+```bash title="自定义数据源"
+agentctl task run \
+  --blueprint report-agent \
+  --env DATA_FILE=/data/custom_metrics.csv \
+  --env REPORT_TITLE="自定义分析报告"
+```
+
+---
+
+## 查看生成的报告
+
+报告文件保存在您配置的输出目录中，文件名包含生成日期：
+
+```bash title="查看报告"
+# 列出所有已生成的报告
+ls ~/agentcomputer/data/output/
+
+# 查看最新报告
+cat ~/agentcomputer/data/output/report_$(date +%Y-%m-%d).md
+```
+
+---
+
+## 扩展：推送报告到 Slack
+
+如果您希望报告生成后自动推送到 Slack 频道，可安装 Slack MCP 工具并在蓝图中添加相应配置：
+
+```bash title="安装 Slack MCP"
+agentctl mcp install slack \
+  --env SLACK_BOT_TOKEN=xoxb-your-slack-bot-token \
+  --env SLACK_CHANNEL=#daily-reports
+```
+
+然后在蓝图的 `tools` 列表中添加 `slack`，并在任务提示词末尾追加：「将生成的报告内容发送到 Slack 频道 #daily-reports」。
+
+<Note>
+报告 Agent 使用本地模型处理所有数据，沙箱网络策略设为 `isolated` 确保敏感数据不会外泄。如需推送报告到外部服务，需将网络策略改为 `filtered` 并配置相应的允许域名白名单。
+</Note>

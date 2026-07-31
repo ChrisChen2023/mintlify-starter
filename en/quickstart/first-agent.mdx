@@ -1,0 +1,128 @@
+---
+title: "Run Your First Agent: Connect MCP Tool in 5 Minutes"
+sidebarTitle: "First Agent"
+description: "Connect an MCP tool server to AgentOS and run a live Agent task on your Agent Computer in under five minutes."
+---
+
+This guide gets a real agent task running on your Agent Computer in under five minutes. You will enable the built-in filesystem MCP tool, start an on-device language model, submit a task from the CLI or Python, and watch the agent stream results back in real time. No cloud account, no API key, and no internet connection required — everything runs locally on your hardware.
+
+<Note>
+  Complete the [Unboxing & Hardware Setup](/en/quickstart/unboxing) guide before starting here. You need a working AgentOS Dashboard session and SSH or terminal access to the device.
+</Note>
+
+<Steps>
+
+  <Step title="Open the AgentOS Dashboard and navigate to Tools">
+    Open `http://agentcomputer.local:8080` in your browser and log in with your admin developer account. In the left sidebar, click **Tools**. This panel lists every MCP server registered with AgentOS — both built-in servers that ship with the device and any custom servers you have added.
+  </Step>
+
+  <Step title="Enable the filesystem MCP tool">
+    Locate the **Filesystem** entry in the Tools panel. Click the toggle on the right side of the row to enable it. The status indicator will switch from grey to green within a few seconds as AgentOS starts the MCP server process and registers it with the orchestration scheduler.
+
+    <Tip>
+      The Filesystem MCP tool gives your agent read and write access to the `/workspace` directory inside the hardware sandbox. It cannot access paths outside the sandbox boundary without an explicit policy grant.
+    </Tip>
+  </Step>
+
+  <Step title="List available models from the CLI">
+    Open a terminal on the device (via SSH or the built-in dashboard terminal at **Tools → Terminal**) and run:
+
+    ```bash
+    agentctl model list
+    ```
+
+    This command queries the local model registry and prints every model that is downloaded and ready to serve. A fresh device ships with at least one default model pre-loaded. You will see output similar to:
+
+    ```
+    NAME                       SIZE    FORMAT    STATUS
+    qwen2.5-7b-instruct        4.7 GB  GGUF      ready
+    llama-3.1-8b-instruct      4.9 GB  GGUF      ready
+    ```
+  </Step>
+
+  <Step title="Start the default model server">
+    Serve the `qwen2.5-7b-instruct` model so it is ready to accept inference requests:
+
+    ```bash
+    agentctl model serve qwen2.5-7b-instruct
+    ```
+
+    AgentOS loads the model weights into GPU VRAM and starts the inference engine. You will see a progress bar as the weights are mapped, followed by a confirmation line:
+
+    ```
+    ✓ qwen2.5-7b-instruct serving on port 8081 (OpenAI-compatible)
+    ```
+
+    The model will remain loaded until you explicitly stop it with `agentctl model stop qwen2.5-7b-instruct` or the device is restarted.
+  </Step>
+
+  <Step title="Submit your first agent task">
+    With the model running and the filesystem tool enabled, submit a task using `agentctl`:
+
+    <CodeGroup>
+
+    ```bash CLI
+    agentctl task run \
+      --model qwen2.5-7b-instruct \
+      --tool filesystem \
+      --prompt "List all Python files in /workspace and summarize each one"
+    ```
+
+    ```python Python SDK
+    from agentcomputer import AgentClient
+
+    client = AgentClient(base_url="http://agentcomputer.local:8080")
+    task = client.tasks.create(
+        model="qwen2.5-7b-instruct",
+        tools=["filesystem"],
+        prompt="List all Python files in /workspace and summarize each one",
+    )
+    for chunk in task.stream():
+        print(chunk.text, end="", flush=True)
+    ```
+
+    </CodeGroup>
+
+    Both approaches produce the same result: AgentOS creates a sandboxed task, the model plans a sequence of filesystem tool calls, and the output streams back to your terminal token by token.
+
+    <Note>
+      The Python SDK is installable via `pip install agentcomputer`. It speaks directly to the AgentOS task API over HTTP and does not require any additional configuration beyond the `base_url`.
+    </Note>
+  </Step>
+
+  <Step title="Watch the streamed output">
+    As the agent runs, you will see interleaved thinking, tool call dispatches, and final response text stream to your terminal in real time. A typical run looks like this:
+
+    ```
+    [tool:filesystem] list_directory("/workspace") → 12 entries
+    [tool:filesystem] read_file("/workspace/ingest.py") → 847 bytes
+    [tool:filesystem] read_file("/workspace/train.py") → 2103 bytes
+    ...
+    Here is a summary of each Python file found in /workspace:
+
+    **ingest.py** — Reads raw CSV data from the `data/` directory, normalises
+    column names, and writes cleaned output to `data/clean/`.
+    ...
+    ```
+
+    Tool calls appear in brackets so you can follow exactly what the agent is doing at each step. This transparency is a core AgentOS design principle — every action is observable, not hidden inside a black-box API call.
+  </Step>
+
+  <Step title="Review the task trace in the dashboard">
+    Navigate back to the AgentOS Dashboard and click **Tasks** in the left sidebar. Find the task you just ran — it will be at the top of the list with a green **Completed** badge.
+
+    Click the task row to open the **Trace View**. Here you can inspect:
+
+    - The full message thread between the model and the tool server
+    - Latency and token counts for each model call
+    - The exact inputs and outputs of every MCP tool invocation
+    - OpenTelemetry spans exported automatically for any connected collector
+
+    <Tip>
+      You can export any trace as a JSON file from the trace view for offline analysis or to attach to a bug report. Use the **Export** button in the top-right corner of the Trace View panel.
+    </Tip>
+  </Step>
+
+</Steps>
+
+You have successfully run your first agent task on Agent Computer. To understand the full architecture powering what you just did, continue to [AgentOS Architecture](/en/quickstart/architecture). To learn how to package this setup for repeatable deployment, see [Blueprint Packaging](/en/guides/blueprint).

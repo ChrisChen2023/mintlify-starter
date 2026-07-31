@@ -1,0 +1,79 @@
+---
+title: "Agent Computer Release Notes & Changelog"
+sidebarTitle: "Changelog"
+description: "Track every Agent Computer and AgentOS release — new features, improvements, bug fixes, and breaking changes across hardware and software versions."
+---
+
+This page tracks every Agent Computer hardware and AgentOS software release in reverse chronological order. Each entry lists new features, improvements, bug fixes, and — critically — any breaking changes you need to act on before upgrading. Subscribe to the [GitHub Releases](https://github.com/agentcomputer/agentOS/releases) feed to get notified the moment a new version ships.
+
+---
+
+## v1.2.0 — Blueprint Registry + LoRA Fine-tuning
+
+**Released: 2025-06-01**
+
+The headline features of v1.2.0 are the official Blueprint Registry and on-device LoRA fine-tuning. You can now install, configure, and run production-grade agent workflows with a single `agentctl` command, and you can adapt any on-device model to your domain without ever sending data to the cloud.
+
+### New features
+
+- **Blueprint Registry** — Install signed agent workflow packages from the official registry with `agentctl blueprint install agentcomputer/<name>`. The registry includes the Code Review Agent, Report Agent, and more.
+- **Local LoRA fine-tuning** — Adapt any loaded model to a custom dataset with `agentctl model finetune --dataset /path/to/dataset.jsonl --adapter-name my-adapter`. Fine-tuning runs fully on-device using the NPU offload path.
+- **GAIA benchmark support** — Run the GAIA general-AI benchmark suite against any loaded model with `agentctl benchmark run gaia`.
+- **KV cache quantization** — The inference engine now supports `q4_0`, `q8_0`, and `f16` KV cache quantization modes, selectable per-model in the model config. `q4_0` reduces KV cache memory by up to 75% on long-context tasks.
+
+### Improvements
+
+- Resolved a memory leak that caused gradual VRAM exhaustion during long-running tasks with a high tool-call frequency (>50 calls/session). Memory is now released deterministically after each tool-call round-trip.
+
+### Bug fixes
+
+- Fixed a race condition where a context-length overflow during streaming would silently truncate the final token of a response.
+- Corrected sandbox CPU throttling not being applied when the `resources.cpu_cores` limit was set to exactly `1`.
+
+### Breaking changes
+
+<Warning>
+  The sandbox profile YAML key `network.whitelist` has been renamed to `network.allowed_hosts`. Update all custom blueprint YAMLs and sandbox profile files before upgrading. AgentOS v1.2.0 will refuse to load profiles that still use the old key name.
+</Warning>
+
+---
+
+## v1.1.0 — Telemetry & Trace UI
+
+**Released: 2025-04-15**
+
+v1.1.0 ships end-to-end observability as a first-class feature. Every task, tool call, and LLM inference span is now captured as an OpenTelemetry trace and viewable in a local Jaeger-compatible UI — no external observability backend required.
+
+### New features
+
+- **Built-in OpenTelemetry trace capture** — AgentOS automatically instruments every task run, tool call, and inference request. Traces are stored locally on-device with a 30-day retention window.
+- **Local Trace UI** — Browse and query traces in a Jaeger-compatible web UI at `http://agentcomputer.local:16686` (also accessible via `agentctl telemetry ui`).
+- **OTLP export** — Export traces to any OpenTelemetry-compatible backend over OTLP/gRPC or OTLP/HTTP. Configure endpoints with `agentctl telemetry configure`.
+- **`agentctl telemetry` command group** — New commands: `agentctl telemetry status`, `agentctl telemetry export`, `agentctl telemetry ui`, `agentctl telemetry purge`.
+
+### Improvements
+
+- Task streaming latency reduced by **40%** through a zero-copy token buffer between the inference engine and the AgentOS task dispatcher.
+- Inference throughput on the NPU path improved by 12% for batch sizes ≥ 4.
+
+### Bug fixes
+
+- Fixed a bug where the per-tool-call timeout configured in a sandbox profile was not enforced when the sandbox ran in `isolated` network mode. Tool calls that exceeded the timeout now correctly return a `ToolTimeoutError`.
+- Resolved an issue where `agentctl task logs` would emit duplicate log lines when a task restarted after a recoverable error.
+
+---
+
+## v1.0.0 — Initial Release
+
+**Released: 2025-02-28**
+
+The first generally available release of Agent Computer and AgentOS. Everything starts here.
+
+### Included in v1.0.0
+
+- **AgentOS v1.0** — Orchestration OS with MCP tool dispatch, task queue, and lifecycle management for agent workflows
+- **On-device inference engine** — OpenAI-compatible REST API (`POST /v1/chat/completions`) backed by local open-weight models; no data leaves the device
+- **Hardware + software dual-layer sandbox** — IOMMU-based hardware isolation combined with a software namespace sandbox; configurable profiles (`strict`, `standard`, `permissive`)
+- **`agentctl` CLI v1.0** — Full command-line interface for model management, task control, sandbox configuration, and system diagnostics
+- **Python and TypeScript Client SDKs** — Drop-in compatible with the OpenAI SDK; extended with AgentOS-specific task and tool management methods
+- **Benchmark toolkit** — Measure time-to-first-token (TTFT), sustained tokens/sec, and SWE-bench pass rates with `agentctl benchmark run`

@@ -1,0 +1,215 @@
+---
+title: "OpenAI-Compatible Inference API on Agent Computer"
+sidebarTitle: "Inference API"
+description: "Use Agent Computer's OpenAI-compatible /v1/chat/completions and /v1/completions endpoints with any OpenAI client library to run on-device LLM inference."
+---
+
+Agent Computer's Inference API is a drop-in replacement for the OpenAI API. It exposes the same endpoints, request shapes, and response formats as OpenAI, which means you can point any existing OpenAI client library at your device and run fully local inference without changing a single line of application logic. The API is served at `http://agentcomputer.local:8081` and requires no authentication — all requests stay on your local network.
+
+**Base URL:** `http://agentcomputer.local:8081`
+
+<Note>
+  No API key is required to call the Inference API. When using the OpenAI Python or TypeScript client, pass any non-empty string (e.g. `"not-needed"`) to satisfy the library's validation.
+</Note>
+
+---
+
+## Endpoints
+
+### POST /v1/chat/completions
+
+The primary endpoint for instruction-following and conversational models. Accepts a list of messages and returns a generated reply.
+
+<ParamField body="model" type="string" required>
+  The model ID to use. Run `GET /v1/models` to list loaded model IDs (e.g. `"qwen2.5-7b-instruct"`).
+</ParamField>
+
+<ParamField body="messages" type="object[]" required>
+  Ordered list of conversation turns. Each object requires a `role` (`"system"`, `"user"`, or `"assistant"`) and a `content` string.
+</ParamField>
+
+<ParamField body="temperature" type="number" default="1.0">
+  Sampling temperature between `0` and `2`. Lower values produce more deterministic output; higher values increase creativity and variability.
+</ParamField>
+
+<ParamField body="max_tokens" type="integer">
+  Maximum number of tokens to generate. Defaults to the model's configured context limit minus the prompt length.
+</ParamField>
+
+<ParamField body="stream" type="boolean" default="false">
+  When `true`, the response is streamed as Server-Sent Events using OpenAI's chunked delta format.
+</ParamField>
+
+<ParamField body="top_p" type="number" default="1.0">
+  Nucleus sampling threshold. Only tokens comprising the top `top_p` probability mass are considered.
+</ParamField>
+
+<ParamField body="stop" type="string | string[]">
+  One or more sequences at which generation stops. The stop sequence itself is not included in the output.
+</ParamField>
+
+<ParamField body="seed" type="integer">
+  Fixed random seed for reproducible outputs. Identical requests with the same seed produce identical results.
+</ParamField>
+
+The response follows the standard OpenAI `ChatCompletion` object format, including `id`, `object`, `created`, `model`, `choices` (with `message.role`, `message.content`, and `finish_reason`), and `usage` (with `prompt_tokens`, `completion_tokens`, `total_tokens`).
+
+---
+
+### POST /v1/completions
+
+Raw text completion endpoint for base (non-instruct) models. Accepts a `prompt` string and returns a generated continuation. Supports the same sampling parameters as `/v1/chat/completions`.
+
+---
+
+### GET /v1/models
+
+Returns a list of model objects for every model currently loaded into memory on the device. Use the `id` field from each object as the `model` parameter in completion requests.
+
+```bash title="List loaded models"
+curl http://agentcomputer.local:8081/v1/models
+```
+
+---
+
+## Code Examples
+
+<Tabs>
+  <Tab title="Python">
+    ### Standard completion
+
+    ```python title="chat_completion.py"
+    from openai import OpenAI
+
+    client = OpenAI(
+        base_url="http://agentcomputer.local:8081/v1",
+        api_key="not-needed"  # local device, no auth required for inference
+    )
+
+    response = client.chat.completions.create(
+        model="qwen2.5-7b-instruct",
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "Explain gradient descent in 3 sentences."}
+        ],
+        temperature=0.7,
+        max_tokens=256,
+    )
+    print(response.choices[0].message.content)
+    ```
+
+    ### Streaming completion
+
+    ```python title="streaming.py"
+    from openai import OpenAI
+
+    client = OpenAI(
+        base_url="http://agentcomputer.local:8081/v1",
+        api_key="not-needed"
+    )
+
+    stream = client.chat.completions.create(
+        model="qwen2.5-7b-instruct",
+        messages=[{"role": "user", "content": "Write a haiku about local inference."}],
+        stream=True,
+    )
+
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content
+        if delta:
+            print(delta, end="", flush=True)
+    print()
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ### Standard completion
+
+    ```typescript title="chatCompletion.ts"
+    import OpenAI from "openai";
+
+    const client = new OpenAI({
+      baseURL: "http://agentcomputer.local:8081/v1",
+      apiKey: "not-needed", // local device, no auth required
+    });
+
+    const response = await client.chat.completions.create({
+      model: "qwen2.5-7b-instruct",
+      messages: [
+        { role: "system", content: "You are a helpful assistant." },
+        { role: "user", content: "Explain gradient descent in 3 sentences." },
+      ],
+      temperature: 0.7,
+      max_tokens: 256,
+    });
+
+    console.log(response.choices[0].message.content);
+    ```
+
+    ### Streaming completion
+
+    ```typescript title="streaming.ts"
+    import OpenAI from "openai";
+
+    const client = new OpenAI({
+      baseURL: "http://agentcomputer.local:8081/v1",
+      apiKey: "not-needed",
+    });
+
+    const stream = await client.chat.completions.create({
+      model: "qwen2.5-7b-instruct",
+      messages: [{ role: "user", content: "Write a haiku about local inference." }],
+      stream: true,
+    });
+
+    for await (const chunk of stream) {
+      const delta = chunk.choices[0]?.delta?.content;
+      if (delta) process.stdout.write(delta);
+    }
+    ```
+  </Tab>
+  <Tab title="curl">
+    ### Chat completion
+
+    ```bash title="curl chat"
+    curl http://agentcomputer.local:8081/v1/chat/completions \
+      -H "Content-Type: application/json" \
+      -d '{
+        "model": "qwen2.5-7b-instruct",
+        "messages": [
+          {"role": "system", "content": "You are a helpful assistant."},
+          {"role": "user", "content": "Explain gradient descent in 3 sentences."}
+        ],
+        "temperature": 0.7,
+        "max_tokens": 256
+      }'
+    ```
+
+    ### Streaming with curl
+
+    ```bash title="curl stream"
+    curl http://agentcomputer.local:8081/v1/chat/completions \
+      -H "Content-Type: application/json" \
+      -d '{
+        "model": "qwen2.5-7b-instruct",
+        "messages": [{"role": "user", "content": "Count to five."}],
+        "stream": true
+      }'
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Finding Model Names
+
+Model IDs on Agent Computer don't follow the same naming conventions as OpenAI's hosted models. Before making inference requests, fetch the list of currently-loaded models to confirm the exact ID:
+
+```bash title="Get model IDs"
+curl http://agentcomputer.local:8081/v1/models | python3 -m json.tool
+```
+
+The `id` field in each returned object is the value you pass as `model` in completion requests. If a model you expect isn't listed, it hasn't been loaded yet — use `agentctl model serve <name>` or the AgentOS Dashboard to start serving it.
+
+<Tip>
+  You can serve multiple models simultaneously as long as your device has sufficient VRAM. Use `GET /v1/system/status` on the AgentOS API (port 8080) to monitor memory pressure before loading additional models.
+</Tip>

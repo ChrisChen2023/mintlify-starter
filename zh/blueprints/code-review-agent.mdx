@@ -1,0 +1,152 @@
+---
+title: "代码审查 Agent 蓝图：7×24 小时自动化 PR 审查"
+sidebarTitle: "代码审查 Agent"
+description: "部署代码审查蓝图，使用本地大模型实现全天候 GitHub PR 安全审查、逻辑错误检测与代码质量分析。"
+---
+
+代码审查 Agent 蓝图将本地大模型与 GitHub MCP 工具结合，为您的代码仓库提供全自动的 PR 审查能力。每当有新的 Pull Request 提交时，Agent 将自动分析代码变更，识别潜在的安全漏洞、逻辑缺陷与代码规范问题，并以评论形式直接回复到 PR 上，全程在您的设备本地运行，代码内容不会上传至任何第三方服务。
+
+## 功能说明
+
+代码审查 Agent 支持以下审查能力：
+
+- **安全漏洞检测**：识别 SQL 注入、XSS、硬编码密钥等常见安全问题
+- **逻辑错误分析**：检测空指针引用、边界条件错误与异常处理缺失
+- **代码规范审查**：检查命名规范、函数复杂度与注释完整性
+- **依赖风险提示**：识别新增依赖包中的已知漏洞
+
+## 前置要求
+
+在部署此蓝图前，请确认以下条件：
+
+- Agent Computer 已安装并正常运行 AgentOS
+- 已安装 `llama3.2:8b` 或更大的本地模型
+- 已配置 GitHub MCP Server（需要 GitHub Personal Access Token）
+- 目标 GitHub 仓库已授予 Token 相应的读写权限
+
+## 安装与配置
+
+**第一步：安装 GitHub MCP Server**
+
+```bash title="安装 GitHub MCP"
+agentctl mcp install github \
+  --env GITHUB_TOKEN=ghp_your_personal_access_token
+```
+
+**第二步：验证 MCP 服务器连接**
+
+```bash title="验证 MCP 连接"
+agentctl mcp list
+# 确认 github 服务器状态显示为 connected
+```
+
+**第三步：应用代码审查蓝图**
+
+```bash title="应用蓝图"
+agentctl blueprint apply ./blueprints/code-review.yaml
+```
+
+---
+
+## 蓝图 YAML 完整配置
+
+```yaml title="blueprints/code-review.yaml"
+blueprint:
+  name: code-review-agent
+  version: "1.0.0"
+  description: "自动化 GitHub PR 代码审查 Agent，使用本地大模型进行安全与质量分析"
+
+model:
+  name: llama3.2:8b
+  temperature: 0.1       # 低温度确保审查结果的一致性与准确性
+  max_tokens: 4096
+
+tools:
+  - github               # 用于读取 PR 内容与提交审查评论
+  - code_interpreter     # 用于静态代码分析
+
+sandbox:
+  filesystem:
+    mounts:
+      - host: ~/.agentcomputer/workspace
+        container: /workspace
+  network:
+    policy: filtered
+    allowed_domains:
+      - api.github.com   # 仅允许访问 GitHub API
+
+task:
+  prompt: |
+    你是一位经验丰富的高级工程师，专注于代码安全审查与质量提升。
+
+    请审查以下 GitHub Pull Request：
+    - 仓库：${GITHUB_REPO}
+    - PR 编号：${PR_NUMBER}
+
+    执行步骤：
+    1. 使用 github 工具获取 PR 的完整 diff 内容
+    2. 分析每个文件的变更，重点关注：
+       - 安全漏洞（注入攻击、认证缺失、敏感信息泄露）
+       - 逻辑错误（空值处理、边界条件、并发问题）
+       - 代码质量（可读性、重复代码、函数复杂度）
+    3. 为每个发现的问题提供：问题描述、严重程度（高/中/低）和修复建议
+    4. 使用 github 工具将审查结果以结构化评论发布到 PR
+
+    审查语言：中文
+    评论格式：Markdown，使用清晰的标题和代码块
+
+trigger:
+  type: schedule          # 定时触发模式
+  cron: "*/15 * * * *"   # 每 15 分钟检查一次新 PR
+```
+
+---
+
+## 运行模式
+
+### 单次执行模式
+
+对指定 PR 立即执行一次审查：
+
+```bash title="单次审查"
+agentctl task run \
+  --blueprint code-review-agent \
+  --env GITHUB_REPO=your-org/your-repo \
+  --env PR_NUMBER=42
+```
+
+### 持续监控模式
+
+启动持续监控服务，自动检测并审查新提交的 PR：
+
+```bash title="启动持续监控"
+# 启动后台监控服务
+agentctl blueprint start code-review-agent \
+  --env GITHUB_REPO=your-org/your-repo
+
+# 查看监控服务运行状态
+agentctl blueprint status code-review-agent
+
+# 停止监控服务
+agentctl blueprint stop code-review-agent
+```
+
+---
+
+## 查看审查追踪记录
+
+每次审查执行均会生成完整的 OpenTelemetry 追踪记录，可通过以下方式查看：
+
+```bash title="查看追踪记录"
+# 列出最近的审查任务
+agentctl task list --blueprint code-review-agent --limit 10
+
+# 查看特定任务的详细日志
+agentctl task logs <task_id> --follow
+```
+
+在 AgentOS 控制台的「遥测」页面，您还可以查看可视化的工具调用链路图，了解 Agent 在每次审查中执行了哪些步骤、调用了哪些工具。
+
+<Note>
+代码审查 Agent 使用本地模型处理所有代码内容。GitHub API 调用（读取 PR、发布评论）是唯一的外网请求。如需完全离线运行，可将 `sandbox.network.policy` 改为 `isolated` 并手动提供 PR diff 文件。
+</Note>

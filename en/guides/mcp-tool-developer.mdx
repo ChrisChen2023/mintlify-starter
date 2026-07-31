@@ -1,0 +1,236 @@
+---
+title: "Build & Register Custom MCP Tool Servers for AgentOS"
+sidebarTitle: "MCP Tools"
+description: "Write custom MCP servers in Python or TypeScript, declare tool schemas, pass context, and register your tools with AgentOS for use in Agent tasks."
+---
+
+MCP (Model Context Protocol) is the standard AgentOS uses to connect agents to external tools and data sources. Every built-in capability — filesystem access, web search, code execution — is exposed to the agent runtime through an MCP server. When you need a capability that isn't built in, you write your own MCP server, register it with `agentctl`, and it becomes immediately available to any agent task on your Agent Computer. This guide walks you through writing a minimal server in Python and TypeScript, declaring rich tool schemas, passing sandbox context into your handlers, and registering and debugging your tools locally.
+
+## Python MCP Server
+
+The `agentcomputer.mcp` Python package provides a decorator-based API that turns any function into a registered MCP tool. Install the package into your project environment and then define your server.
+
+<Steps>
+  <Step title="Create the server file">
+    Instantiate an `MCPServer`, decorate handler functions with `@server.tool()`, and call `server.run()` at the bottom of the file. The `stdio` transport is the standard choice for local registration.
+
+    ```python my_tool_server.py
+    from agentcomputer.mcp import MCPServer, tool
+
+    server = MCPServer(name="file-summarizer", version="1.0.0")
+
+    @server.tool()
+    def summarize_file(path: str) -> str:
+        """Read a file and return a one-paragraph summary."""
+        with open(path) as f:
+            content = f.read()
+        # Agent will call local LLM to summarize — return raw content for now
+        return content[:4000]
+
+    if __name__ == "__main__":
+        server.run(transport="stdio")
+    ```
+  </Step>
+
+  <Step title="Verify the server starts">
+    Run the file directly to confirm it starts without errors before registering it.
+
+    ```bash
+    python my_tool_server.py
+    ```
+
+    A successful start prints `MCP server "file-summarizer" listening on stdio` and waits for JSON-RPC messages.
+  </Step>
+</Steps>
+
+## TypeScript MCP Server
+
+The `@agentcomputer/mcp` npm package provides an equivalent API for TypeScript projects. Use `defineTool` for full type safety on input shapes and return values.
+
+<Steps>
+  <Step title="Create the server file">
+    ```typescript myToolServer.ts
+    import { createServer, defineTool } from "@agentcomputer/mcp";
+
+    const server = createServer({ name: "file-summarizer", version: "1.0.0" });
+
+    server.addTool(
+      defineTool({
+        name: "summarize_file",
+        description: "Read a file and return its content for summarization",
+        input: { path: { type: "string", description: "Absolute file path" } },
+        handler: async ({ path }) => {
+          const { readFileSync } = await import("fs");
+          return readFileSync(path, "utf-8").slice(0, 4000);
+        },
+      })
+    );
+
+    server.start({ transport: "stdio" });
+    ```
+  </Step>
+
+  <Step title="Compile and verify">
+    ```bash
+    npx tsc myToolServer.ts && node myToolServer.js
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  Both the Python and TypeScript SDKs automatically generate the JSON Schema for your tool's input from the type annotations or the `input` object you provide. You never need to write raw schema by hand for simple scalar inputs.
+</Tip>
+
+## Tool Schema Declaration
+
+For tools with complex inputs — nested objects, arrays, or optional fields — declare an explicit JSON Schema in the `input` block. The agent uses this schema to construct valid calls and to understand what each parameter means.
+
+<Tabs>
+  <Tab title="Python">
+    ```python schemas.py
+    from agentcomputer.mcp import MCPServer
+    from typing import Optional
+
+    server = MCPServer(name="code-search", version="1.0.0")
+
+    @server.tool(
+        schema={
+            "query": {
+                "type": "string",
+                "description": "Search query string"
+            },
+            "file_extensions": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Limit results to these extensions, e.g. [\".py\", \".ts\"]"
+            },
+            "max_results": {
+                "type": "integer",
+                "description": "Maximum number of results to return",
+                "default": 10
+            }
+        },
+        required=["query"]
+    )
+    def search_code(query: str, file_extensions: list[str] = None, max_results: int = 10) -> list[dict]:
+        """Search source files in the workspace and return matching snippets."""
+        # ... search logic
+        return []
+    ```
+  </Tab>
+
+  <Tab title="TypeScript">
+    ```typescript schemas.ts
+    import { createServer, defineTool } from "@agentcomputer/mcp";
+
+    const server = createServer({ name: "code-search", version: "1.0.0" });
+
+    server.addTool(
+      defineTool({
+        name: "search_code",
+        description: "Search source files in the workspace and return matching snippets",
+        input: {
+          query: { type: "string", description: "Search query string" },
+          file_extensions: {
+            type: "array",
+            items: { type: "string" },
+            description: "Limit results to these extensions, e.g. [\".py\", \".ts\"]",
+          },
+          max_results: {
+            type: "integer",
+            description: "Maximum number of results to return",
+            default: 10,
+          },
+        },
+        required: ["query"],
+        handler: async ({ query, file_extensions, max_results = 10 }) => {
+          // ... search logic
+          return [];
+        },
+      })
+    );
+    ```
+  </Tab>
+</Tabs>
+
+## Context Passing
+
+Your tool handlers can receive a `ToolContext` object that carries sandbox metadata, session state, and conversation history. Use it to make your tool sandbox-aware without hardcoding paths or session IDs.
+
+```python context.py
+from agentcomputer.mcp import MCPServer, ToolContext
+
+server = MCPServer(name="workspace-search", version="1.0.0")
+
+@server.tool()
+def search_workspace(query: str, ctx: ToolContext) -> list[dict]:
+    """Search files in the agent's sandbox workspace."""
+    sandbox_root = ctx.sandbox.workspace_path
+    session_id   = ctx.session.id
+    history      = ctx.session.messages   # full conversation so far
+
+    results = []
+    # Walk sandbox_root and match files against query
+    # ...
+    return results
+```
+
+The `ToolContext` fields most commonly used are:
+
+| Field | Type | Description |
+|---|---|---|
+| `ctx.sandbox.workspace_path` | `str` | Absolute path to the agent's sandboxed workspace directory |
+| `ctx.sandbox.id` | `str` | Unique sandbox identifier for this task run |
+| `ctx.session.id` | `str` | Current agent session ID |
+| `ctx.session.messages` | `list` | Full conversation history up to the current turn |
+
+<Tip>
+  Always use `ctx.sandbox.workspace_path` as the root for any file I/O rather than hardcoding `/workspace`. The actual path differs between sandbox types (hardware vs. software layer), and using the context value keeps your tool portable across both.
+</Tip>
+
+## Register & Debug
+
+Once your server file is ready, register it with AgentOS so it appears in the tool catalog for every agent task.
+
+<Steps>
+  <Step title="Register the server">
+    ```bash
+    # Register a local MCP server
+    agentctl tool register \
+      --name file-summarizer \
+      --command "python /workspace/tools/my_tool_server.py" \
+      --transport stdio
+    ```
+
+    Registration is persistent — the server entry survives reboots and is re-launched automatically when an agent task requests the tool.
+  </Step>
+
+  <Step title="Confirm registration">
+    ```bash
+    # List registered tools
+    agentctl tool list
+    ```
+
+    ```text Sample output
+    NAME              TRANSPORT   COMMAND                                        STATUS
+    filesystem        stdio       agentd-filesystem                              running
+    web-search        stdio       agentd-websearch                               running
+    file-summarizer   stdio       python /workspace/tools/my_tool_server.py      registered
+    ```
+  </Step>
+
+  <Step title="Test a tool call directly">
+    You can invoke any registered tool from the CLI without running a full agent task. This is the fastest way to iterate on handler logic.
+
+    ```bash
+    agentctl tool call file-summarizer summarize_file \
+      '{"path": "/workspace/README.md"}'
+    ```
+
+    The command prints the raw return value from your handler, along with wall-clock latency and any stderr output from the server process.
+  </Step>
+</Steps>
+
+<Tip>
+  Pass `--verbose` to `agentctl tool call` to see the full JSON-RPC request and response frames. This is invaluable for debugging schema mismatches between what your handler expects and what the agent is sending.
+</Tip>

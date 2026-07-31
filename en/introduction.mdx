@@ -1,0 +1,58 @@
+---
+title: "Agent Computer: Local AI Workstation for Developers"
+sidebarTitle: "Introduction"
+description: "Agent Computer is a purpose-built local AI workstation running AgentOS, on-device LLMs, and an MCP toolchain — all on your hardware, under your control."
+---
+
+Agent Computer is a physical AI workstation designed for developers, small AI teams, and power Agent users who want the full capability of modern large language models without sending a single token to the cloud. Everything runs on your hardware: the models, the inference engine, the orchestration layer, and the toolchain. You get OpenAI-compatible APIs, Blueprint YAML packaging for repeatable agent deployments, and a purpose-built operating system — AgentOS — that ties it all together into a cohesive, production-ready stack.
+
+## What is AgentOS?
+
+AgentOS is the orchestration operating system that ships pre-installed on every Agent Computer. It manages the full lifecycle of agent tasks: scheduling work, routing tool calls over the Model Context Protocol (MCP), enforcing sandbox policies, collecting OpenTelemetry traces, and exposing a clean REST API surface for your applications. AgentOS is not a general-purpose Linux distribution with AI bolted on — it is purpose-built from the ground up so that every subsystem, from the GPU memory allocator to the task retry scheduler, is optimized for agentic workloads.
+
+## The Four Architectural Layers
+
+Agent Computer organizes its software stack into four concentric layers. Understanding this model helps you know exactly where to look when you are building, debugging, or extending the system.
+
+1. **Local Model Core** — Open-weight models (Qwen, LLaMA, Mistral, DeepSeek) run entirely on the device GPU or NPU. No data leaves your machine at any point during inference.
+2. **Inference Engine & API** — A local inference engine (backed by llama.cpp or vLLM) exposes an OpenAI-compatible REST API on port 8081. Any client that works with OpenAI works with Agent Computer out of the box.
+3. **AgentOS Orchestration & MCP Toolchain** — AgentOS receives task requests, plans multi-step tool calls using the Model Context Protocol, dispatches them to registered MCP servers, and manages context, retries, and sandboxing automatically.
+4. **Agent Task Surface & UI** — The top-level `/v1/tasks` API and the AgentOS Dashboard web UI give you a single place to submit tasks, monitor running agents, inspect traces, and manage your Blueprint packages.
+
+<Note>
+  Every layer runs locally. There are no mandatory cloud accounts, no telemetry phoned home, and no rate limits imposed by a third-party provider. You own the full stack.
+</Note>
+
+## Key Differentiators
+
+- **Privacy-first by design** — all inference, all tool calls, all task traces stay on your device.
+- **OpenAI-compatible API** — drop in your existing OpenAI client code and point `base_url` at `http://agentcomputer.local:8081/v1`.
+- **MCP toolchain included** — filesystem, shell, browser, and code-execution MCP servers ship pre-installed and are toggleable from the dashboard.
+- **Blueprint packaging** — define your entire agent stack in a single YAML file and reproduce it on any Agent Computer in seconds.
+- **Hardware + software dual-layer sandbox** — every agent task runs inside an isolated execution environment enforced at both the OS and hardware level.
+- **OpenTelemetry traces** — every task, tool call, and model response is automatically instrumented so you can debug and optimize without any extra code.
+
+<Tip>
+  If you are coming from a cloud-hosted LLM workflow, the migration path is straightforward: replace your `openai.OpenAI(api_key=...)` constructor with `openai.OpenAI(api_key="local", base_url="http://agentcomputer.local:8081/v1")` and your existing code will work without further changes.
+</Tip>
+
+## Who is Agent Computer For?
+
+Agent Computer is built for three primary audiences. **Individual developers** who want a fast, private, always-available AI coding and automation assistant. **Small AI teams** who need a shared on-premises inference node with proper multi-user access control and task isolation. **Power Agent users** who are building autonomous agent pipelines and need deterministic, reproducible behavior that cloud APIs cannot guarantee.
+
+## Where to Start
+
+<CardGroup cols={2}>
+  <Card title="Unboxing & Hardware Setup" icon="box-open" href="en/quickstart/unboxing">
+    Power on your device, connect to your network, and access the AgentOS Dashboard for the first time.
+  </Card>
+  <Card title="Run Your First Agent" icon="bolt" href="en/quickstart/first-agent">
+    Connect an MCP tool and run a live agent task on your Agent Computer in under five minutes.
+  </Card>
+  <Card title="Architecture Deep-Dive" icon="layer-group" href="en/quickstart/architecture">
+    Explore the four-layer AI stack and understand how each component fits together.
+  </Card>
+  <Card title="Blueprint Packaging" icon="file-code" href="en/guides/blueprint">
+    Package your agent stack as a reproducible Blueprint YAML and deploy it anywhere.
+  </Card>
+</CardGroup>

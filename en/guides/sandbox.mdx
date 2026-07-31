@@ -1,0 +1,143 @@
+---
+title: "Sandbox Security & Permission Control in AgentOS"
+sidebarTitle: "Sandbox"
+description: "Configure AgentOS's dual-layer sandbox to isolate Agent network access, filesystem mounts, and process namespaces — and intercept dangerous shell commands."
+---
+
+Agent Computer's sandbox protects your host system while letting Agents operate freely within defined boundaries. Every Agent task runs inside an isolated environment that constrains what it can reach on the network, what it can read or write on disk, and which system calls it can invoke — all without slowing down legitimate work.
+
+## Dual-Layer Architecture
+
+AgentOS enforces isolation at two independent levels simultaneously. Breaching one layer does not compromise the other, giving you defense in depth by default.
+
+<Steps>
+  <Step title="Hardware Layer">
+    Virtualization-based isolation uses CPU hardware features (Intel VT-x / AMD-V) to place each Agent task inside a dedicated microVM. Memory pages are partitioned per task so no Agent can read another's heap, and the hypervisor mediates all I/O before it reaches physical hardware.
+  </Step>
+  <Step title="Software Layer">
+    Inside the microVM, AgentOS applies Linux namespaces — network, PID, mount, and user — to further segment the process tree. A seccomp-bpf syscall filter, enforced by the AgentOS kernel module, blocks any syscall not on the task's allowlist before it reaches the kernel.
+  </Step>
+</Steps>
+
+<Note>
+  Both layers are always active. You configure *what* each layer permits; you cannot disable a layer entirely for a running Agent task.
+</Note>
+
+## Configuring Sandbox Profiles
+
+Define sandbox constraints as named YAML profiles and reuse them across tasks. Profiles live anywhere on disk — `agentctl` resolves them by path or by registered name.
+
+```yaml sandbox-profile.yaml
+name: code-review-sandbox
+network:
+  mode: isolated          # none | isolated | filtered | full
+  allowed_hosts:
+    - "api.github.com"
+    - "pypi.org"
+filesystem:
+  mode: overlay
+  mounts:
+    - host: "/workspace/projects"
+      guest: "/workspace"
+      readonly: false
+    - host: "/workspace/datasets"
+      guest: "/data"
+      readonly: true
+process:
+  max_procs: 32
+  max_memory_mb: 4096
+  allowed_syscalls: default_safe
+```
+
+Apply the profile to the running AgentOS daemon:
+
+```bash
+agentctl sandbox apply --config sandbox-profile.yaml
+```
+
+## Network Isolation Modes
+
+The `network.mode` field controls how broadly an Agent can reach the outside world.
+
+| Mode | Description |
+|---|---|
+| `none` | No network access — loopback only. Suitable for purely local tasks. |
+| `isolated` | Loopback plus explicit `allowed_hosts` resolved via an allowlist DNS resolver. All other DNS queries are refused. |
+| `filtered` | All outbound traffic is routed through an audit proxy. Every request is logged; you can add block rules at the proxy layer. |
+| `full` | Unrestricted network access. **Not recommended** for untrusted models or third-party Blueprints. |
+
+<Warning>
+  Using `full` network mode removes the network component of sandbox protection. Reserve it for trusted, internal-only Agent tasks where you control the model and all tools.
+</Warning>
+
+## Dangerous Shell Command Interception
+
+AgentOS intercepts high-risk shell commands before they execute, regardless of which sandbox profile is active. You can view, add, and modify intercept rules at any time.
+
+<Tabs>
+  <Tab title="View Rules">
+    ```bash
+    # View current intercept rules
+    agentctl sandbox rules list
+    ```
+  </Tab>
+  <Tab title="Add a Rule">
+    ```bash
+    # Add a custom intercept rule
+    agentctl sandbox rules add \
+      --pattern "rm -rf /" \
+      --action block \
+      --reason "Prevent recursive root deletion"
+    ```
+  </Tab>
+</Tabs>
+
+**Default blocked patterns** include the following high-risk commands:
+
+- `rm -rf /` — recursive root deletion
+- `chmod 777 /` — world-writable root
+- `curl | sh` — remote script execution via curl
+- `wget | bash` — remote script execution via wget
+- `dd if=/dev/zero of=/dev/sda` — disk wipe
+- `:(){ :|:& };:` — fork bomb
+
+Each rule supports three actions:
+
+| Action | Behavior |
+|---|---|
+| `block` | Command is silently killed and an error is returned to the Agent. |
+| `audit` | Command executes normally, but the event is written to the security audit log. |
+| `prompt` | Execution pauses and AgentOS surfaces an approval request to the operator before proceeding. |
+
+<Note>
+  The `prompt` action requires an operator terminal session to be active. If no terminal is attached, AgentOS falls back to `block` to avoid hanging the task indefinitely.
+</Note>
+
+## Per-Task Sandbox Override
+
+You can specify a sandbox profile inline when launching a task, overriding the daemon default for that run only.
+
+```bash
+agentctl task run \
+  --model qwen2.5-7b-instruct \
+  --sandbox code-review-sandbox \
+  --prompt "Audit the code in /workspace for security issues"
+```
+
+Inline overrides are scoped to a single task invocation and do not modify the stored profile. Use them for one-off experiments or when you need a tighter policy than the daemon default for a sensitive operation.
+
+<CodeGroup>
+  ```bash Strict (no network)
+  agentctl task run \
+    --model qwen2.5-7b-instruct \
+    --sandbox-network-mode none \
+    --prompt "Summarize the README in /workspace"
+  ```
+
+  ```bash Filtered (audit all traffic)
+  agentctl task run \
+    --model qwen2.5-7b-instruct \
+    --sandbox-network-mode filtered \
+    --prompt "Fetch and analyze the latest release notes"
+  ```
+</CodeGroup>

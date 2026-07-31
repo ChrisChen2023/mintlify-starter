@@ -1,0 +1,58 @@
+---
+title: "Agent Computer：面向开发者的本地 AI 工作站"
+sidebarTitle: "简介"
+description: "Agent Computer 是一款专为开发者打造的本地 AI 工作站，搭载 AgentOS、本地 LLM 与 MCP 工具链——完全运行在你的硬件上，尽在你的掌控之中。"
+---
+
+Agent Computer 是一款专为开发者、小型 AI 团队以及高阶 Agent 用户设计的物理 AI 工作站。它让你无需将任何一个 token 发送至云端，即可获得现代大型语言模型的完整能力。所有组件均在你的硬件上本地运行：模型、推理引擎、编排层以及工具链。你将获得兼容 OpenAI 的 API、用于可重现 Agent 部署的 Blueprint YAML 打包能力，以及一个专为此设计的操作系统——AgentOS——将上述一切整合成一套完整的、可投入生产的技术栈。
+
+## AgentOS 是什么？
+
+AgentOS 是预装在每台 Agent Computer 上的编排操作系统。它管理 Agent 任务的完整生命周期：调度工作、通过模型上下文协议（MCP）路由工具调用、执行沙箱策略、收集 OpenTelemetry 追踪数据，并为你的应用程序暴露清晰的 REST API 接口。AgentOS 并非一个简单地加装了 AI 功能的通用 Linux 发行版——它从底层开始专为 Agent 工作负载设计，使得每个子系统（从 GPU 内存分配器到任务重试调度器）都针对 Agent 场景进行了优化。
+
+## 四层架构模型
+
+Agent Computer 将其软件栈组织为四个同心层。理解这一模型，能帮助你在构建、调试或扩展系统时准确定位问题所在。
+
+1. **本地模型核心层** — 开源权重模型（Qwen、LLaMA、Mistral、DeepSeek）完全在设备 GPU 或 NPU 上运行。推理过程中，任何数据均不离开你的设备。
+2. **推理引擎与 API 层** — 基于 llama.cpp 或 vLLM 的本地推理引擎，在 8081 端口上暴露兼容 OpenAI 的 REST API。任何能与 OpenAI 协作的客户端，均可开箱即用地与 Agent Computer 对接。
+3. **AgentOS 编排与 MCP 工具链层** — AgentOS 接收任务请求，使用模型上下文协议规划多步骤工具调用，将其分发至已注册的 MCP 服务器，并自动管理上下文、重试和沙箱隔离。
+4. **Agent 任务接口与 UI 层** — 顶层 `/v1/tasks` API 与 AgentOS Dashboard Web UI 为你提供统一入口，用于提交任务、监控运行中的 Agent、检查追踪记录以及管理 Blueprint 包。
+
+<Note>
+  每一层均在本地运行。没有强制性的云账户，没有向外发送的遥测数据，也不存在第三方服务商施加的速率限制。你拥有完整的技术栈。
+</Note>
+
+## 核心差异化优势
+
+- **隐私优先设计** — 所有推理、所有工具调用、所有任务追踪均保留在你的设备上。
+- **兼容 OpenAI 的 API** — 在你现有的 OpenAI 客户端代码中，将 `base_url` 指向 `http://agentcomputer.local:8081/v1` 即可直接使用。
+- **内置 MCP 工具链** — 文件系统、Shell、浏览器和代码执行等 MCP 服务器均预装随机附带，可在 Dashboard 中一键开关。
+- **Blueprint 打包** — 在单个 YAML 文件中定义你的完整 Agent 技术栈，并在数秒内将其复现到任意 Agent Computer 上。
+- **硬件 + 软件双层沙箱** — 每个 Agent 任务都在一个受 OS 和硬件双重强制约束的隔离执行环境中运行。
+- **OpenTelemetry 追踪** — 每个任务、工具调用和模型响应均被自动进行 instrumentation，无需任何额外代码即可调试和优化。
+
+<Tip>
+  如果你目前使用的是基于云端托管 LLM 的工作流，迁移路径非常简单：将 `openai.OpenAI(api_key=...)` 构造函数替换为 `openai.OpenAI(api_key="local", base_url="http://agentcomputer.local:8081/v1")`，你现有的代码无需任何进一步修改即可正常运行。
+</Tip>
+
+## Agent Computer 的目标用户
+
+Agent Computer 面向三类主要受众。**独立开发者**：希望拥有快速、私密、随时可用的 AI 编码与自动化助手。**小型 AI 团队**：需要一个具备完善多用户访问控制与任务隔离能力的共享本地推理节点。**高阶 Agent 用户**：正在构建自主 Agent 流水线，需要云端 API 无法保证的确定性和可重现行为。
+
+## 从这里开始
+
+<CardGroup cols={2}>
+  <Card title="开箱与硬件配置" icon="box-open" href="en/quickstart/unboxing">
+    为设备上电，接入网络，并首次访问 AgentOS Dashboard。
+  </Card>
+  <Card title="运行你的第一个 Agent" icon="bolt" href="en/quickstart/first-agent">
+    连接 MCP 工具，并在五分钟内在 Agent Computer 上运行一个实时 Agent 任务。
+  </Card>
+  <Card title="架构深度解析" icon="layer-group" href="en/quickstart/architecture">
+    探索四层 AI 技术栈，理解各组件如何协同工作。
+  </Card>
+  <Card title="Blueprint 打包" icon="file-code" href="en/guides/blueprint">
+    将你的 Agent 技术栈打包为可重现的 Blueprint YAML，并在任意设备上部署。
+  </Card>
+</CardGroup>

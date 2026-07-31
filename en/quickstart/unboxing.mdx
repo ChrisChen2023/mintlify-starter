@@ -1,0 +1,110 @@
+---
+title: "Unboxing, Network Setup & Hardware Provisioning"
+sidebarTitle: "Unboxing"
+description: "Get your Agent Computer online: power on, connect to your network, activate hardware, and access the AgentOS web dashboard for the first time."
+---
+
+Getting your Agent Computer up and running takes about ten minutes from the moment you open the box. This guide walks you through every physical and software step: inspecting the hardware, connecting to your network, activating your device license, and landing on the AgentOS Dashboard for the first time. Follow the steps in order — each one builds on the last.
+
+<Warning>
+  Agent Computer requires a dedicated 100W power circuit. Do not connect the device to a power strip shared with other high-draw equipment such as monitors, external GPUs, or uninterruptible power supplies with insufficient headroom. Using an underpowered connection may cause unstable behavior during GPU-intensive inference workloads.
+</Warning>
+
+<Steps>
+
+  <Step title="Inspect the box contents">
+    Your Agent Computer ships with the following items. Confirm all are present before proceeding.
+
+    - **Agent Computer unit** — the main workstation chassis
+    - **Power adapter** — model-specific, 100W barrel connector
+    - **Quick-start card** — printed serial key location guide and URL reference
+    - **Ethernet cable** (1 m, Cat 6)
+
+    If any item is missing or the chassis shows physical damage, stop here and contact support before powering on the device.
+  </Step>
+
+  <Step title="Power on the device">
+    Place the unit on a flat, ventilated surface with at least 10 cm of clearance on all sides. Connect the power adapter to the barrel jack on the rear panel, then press and hold the **power button** on the front panel for **3 seconds** until you feel a click and the button releases.
+
+    Watch the LED ring on the front panel:
+
+    | LED state | Meaning |
+    |---|---|
+    | Solid amber | Booting AgentOS |
+    | Pulsing white | AgentOS loaded, waiting for network |
+    | Solid blue | Online and ready |
+    | Flashing red | Hardware fault — see troubleshooting |
+
+    The device typically reaches solid blue within 45–90 seconds on first boot.
+  </Step>
+
+  <Step title="Connect to your network">
+    **Ethernet (recommended for first boot):** Plug the included Cat 6 cable into any available port on your router or switch, then into the RJ-45 port on the rear of the Agent Computer. The device will obtain an IP address via DHCP automatically.
+
+    **WiFi alternative:** If you cannot run a cable, the device broadcasts a temporary setup hotspot named `AgentComputer-Setup` (password: `agentsetup`) during first boot. Connect your laptop to that hotspot, then navigate to `http://192.168.4.1:8080` to enter your home or office WiFi credentials before completing the rest of this guide.
+
+    <Note>
+      Ethernet is strongly recommended for first boot because the initial model index download can exceed 2 GB. WiFi is fully supported for everyday use once the device is provisioned.
+    </Note>
+  </Step>
+
+  <Step title="Find the device IP address">
+    Agent Computer registers itself on your local network using mDNS. From any computer on the same network, you can reach it by hostname:
+
+    ```
+    agentcomputer.local
+    ```
+
+    If mDNS is not available on your network (common in some managed enterprise environments), log in to your router's admin panel and look for a DHCP lease with the hostname `agentcomputer`. Note the assigned IP address — you will use it in place of `agentcomputer.local` throughout this guide.
+  </Step>
+
+  <Step title="Open the AgentOS Dashboard">
+    Open a browser on any device connected to the same network and navigate to:
+
+    ```
+    http://agentcomputer.local:8080
+    ```
+
+    You should see the AgentOS setup wizard on first visit. If the page does not load within 30 seconds, confirm the LED is solid blue and retry.
+  </Step>
+
+  <Step title="Activate your device">
+    The setup wizard will prompt you for your **device serial key**. You can find the serial key in two places:
+
+    - Printed on a label on the **bottom of the unit** (format: `AC-XXXX-XXXX-XXXX-XXXX`)
+    - On the **quick-start card** included in the box
+
+    Enter the serial key in the activation field and click **Activate**. The wizard contacts Agent Computer's one-time activation server to register your hardware entitlement. After this step, the device operates fully offline — no recurring cloud connection is required.
+  </Step>
+
+  <Step title="Create your admin developer account">
+    After activation, the wizard prompts you to create the primary admin account. Enter a username, email address, and a strong password. This account has full access to all AgentOS features, including model management, MCP tool configuration, Blueprint deployment, and user management.
+
+    <Tip>
+      You can add additional developer accounts with scoped permissions later from **Settings → Users** in the dashboard. This is recommended if multiple team members will share the device.
+    </Tip>
+  </Step>
+
+  <Step title="Verify hardware resources">
+    Once logged in, you land on the AgentOS Dashboard home screen. Navigate to **System → Hardware** to confirm the device reports its resources correctly. You should see:
+
+    - **GPU** — device model, VRAM total, VRAM available
+    - **RAM** — total system memory and available memory
+    - **Storage** — total NVMe capacity and free space
+
+    If any resource shows an unexpected value (e.g., GPU not detected), shut down the device, reseat the power cable, and reboot before contacting support.
+  </Step>
+
+  <Step title="Access via SSH (optional)">
+    For terminal-first workflows, you can SSH into the device using the developer account you created:
+
+    ```bash
+    ssh developer@agentcomputer.local
+    ```
+
+    The `agentctl` CLI is available in the default shell path once you are logged in over SSH. All subsequent quickstart steps can be completed either from the dashboard UI or the CLI.
+  </Step>
+
+</Steps>
+
+You are now ready to load a model and run your first agent task. Continue to the [Run Your First Agent](/en/quickstart/first-agent) guide.

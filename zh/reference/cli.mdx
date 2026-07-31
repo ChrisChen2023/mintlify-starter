@@ -1,0 +1,317 @@
+---
+title: "agentctl CLI 命令行工具完整参考"
+sidebarTitle: "CLI"
+description: "agentctl 命令行工具完整参考手册，涵盖模型管理、任务控制、沙箱配置、蓝图操作与遥测命令。"
+---
+
+`agentctl` 是 Agent Computer 的官方命令行工具，提供对 AgentOS 全部核心功能的终端访问能力。从模型的下载安装到任务的实时监控，从沙箱环境的精细配置到蓝图的一键部署，所有操作均可通过 `agentctl` 完成，也可将其集成到自动化脚本与 CI/CD 流水线中。
+
+## 全局选项
+
+所有子命令均支持以下全局选项：
+
+| 选项 | 说明 |
+|------|------|
+| `--host <url>` | 指定 AgentOS API 地址，默认 `http://agentcomputer.local:8080` |
+| `--api-key <key>` | 手动指定 API Key，优先于环境变量 `AGENTCTL_API_KEY` |
+| `--output <format>` | 输出格式，可选 `table`（默认）、`json`、`yaml` |
+| `--quiet` | 静默模式，仅输出关键结果，抑制进度信息 |
+| `--help` | 显示当前命令的帮助信息 |
+
+---
+
+## 模型管理命令
+
+模型相关命令用于管理设备上本地大模型的完整生命周期，从下载安装到内存加载与卸载。
+
+### agentctl model list
+
+列出设备上所有已安装的模型及其状态。
+
+```bash title="列出模型"
+# 以表格形式列出所有模型
+agentctl model list
+
+# 以 JSON 格式输出，便于脚本处理
+agentctl model list --output json
+```
+
+**示例输出：**
+
+```
+NAME              SIZE     STATUS    CONTEXT
+llama3.2:8b       4.7 GB   loaded    128k
+qwen2.5:14b       8.2 GB   idle      32k
+mistral:7b        3.9 GB   idle      32k
+```
+
+---
+
+### agentctl model pull
+
+从官方模型仓库下载并安装指定模型，支持断点续传。
+
+```bash title="下载模型"
+# 下载指定模型
+agentctl model pull llama3.2:8b
+
+# 下载时显示详细进度
+agentctl model pull qwen2.5:14b --verbose
+```
+
+---
+
+### agentctl model serve
+
+将指定模型加载到内存，使其处于可推理的就绪状态。
+
+```bash title="加载模型"
+agentctl model serve llama3.2:8b
+```
+
+---
+
+### agentctl model stop
+
+从内存中卸载指定模型，释放 RAM 与显存资源。
+
+```bash title="卸载模型"
+agentctl model stop llama3.2:8b
+```
+
+---
+
+### agentctl model remove
+
+从设备磁盘中彻底删除已安装的模型文件，此操作不可逆。
+
+```bash title="删除模型"
+agentctl model remove mistral:7b
+```
+
+---
+
+## 任务管理命令
+
+### agentctl task run
+
+创建并执行一个 Agent 任务，支持直接传入提示词或从文件读取。
+
+```bash title="执行任务"
+# 直接传入提示词创建任务
+agentctl task run --model llama3.2:8b --prompt "分析 /data/log.txt 中的错误模式并总结"
+
+# 从文件读取提示词
+agentctl task run --model llama3.2:8b --prompt-file ./task_prompt.txt
+
+# 启用流式输出，实时查看执行过程
+agentctl task run --model llama3.2:8b --prompt "生成项目文档" --stream
+
+# 指定可用工具
+agentctl task run --model llama3.2:8b \
+  --prompt "读取并分析数据文件" \
+  --tools filesystem,code_interpreter
+```
+
+---
+
+### agentctl task list
+
+列出历史任务及其状态。
+
+```bash title="列出任务"
+# 列出最近 20 条任务
+agentctl task list
+
+# 按状态过滤
+agentctl task list --status running
+agentctl task list --status completed --limit 50
+```
+
+---
+
+### agentctl task status
+
+查询指定任务的详细状态与输出结果。
+
+```bash title="查询任务状态"
+agentctl task status task_a1b2c3d4e5f6
+```
+
+---
+
+### agentctl task cancel
+
+强制终止正在运行的任务。
+
+```bash title="取消任务"
+agentctl task cancel task_a1b2c3d4e5f6
+```
+
+---
+
+### agentctl task logs
+
+实时追踪任务的执行日志，类似 `tail -f` 的体验。
+
+```bash title="查看任务日志"
+agentctl task logs task_a1b2c3d4e5f6
+
+# 持续追踪日志输出
+agentctl task logs task_a1b2c3d4e5f6 --follow
+```
+
+---
+
+## 沙箱管理命令
+
+### agentctl sandbox status
+
+查看当前沙箱的配置状态，包括文件系统挂载点与网络策略。
+
+```bash title="查看沙箱状态"
+agentctl sandbox status
+```
+
+---
+
+### agentctl sandbox reset
+
+清空沙箱工作目录并重置所有运行时状态。
+
+```bash title="重置沙箱"
+agentctl sandbox reset
+
+# 强制重置，跳过确认提示
+agentctl sandbox reset --force
+```
+
+---
+
+### agentctl sandbox mount
+
+为沙箱添加宿主机目录挂载点，使 Agent 可以访问指定的本地文件。
+
+```bash title="挂载目录"
+# 将宿主机目录只读挂载到沙箱
+agentctl sandbox mount /Users/me/documents /workspace/docs --readonly
+
+# 读写挂载
+agentctl sandbox mount /Users/me/projects /workspace/projects
+```
+
+---
+
+## 蓝图操作命令
+
+### agentctl blueprint apply
+
+从 YAML 文件加载并应用蓝图配置，一键部署完整的 Agent 工作流。
+
+```bash title="应用蓝图"
+agentctl blueprint apply ./blueprints/code-review.yaml
+```
+
+---
+
+### agentctl blueprint list
+
+列出当前已安装的所有蓝图。
+
+```bash title="列出蓝图"
+agentctl blueprint list
+```
+
+---
+
+### agentctl blueprint delete
+
+删除指定的已安装蓝图。
+
+```bash title="删除蓝图"
+agentctl blueprint delete code-review-agent
+```
+
+---
+
+## MCP 工具命令
+
+### agentctl mcp list
+
+列出所有已注册的 MCP Server 及其运行状态。
+
+```bash title="列出 MCP 服务器"
+agentctl mcp list
+```
+
+---
+
+### agentctl mcp logs
+
+查看指定 MCP Server 的运行日志。
+
+```bash title="查看 MCP 日志"
+agentctl mcp logs filesystem-tools --follow
+```
+
+---
+
+## 遥测与调试命令
+
+### agentctl telemetry status
+
+查看 OpenTelemetry 遥测数据收集的配置与运行状态。
+
+```bash title="查看遥测状态"
+agentctl telemetry status
+```
+
+---
+
+### agentctl debug dump
+
+生成设备诊断报告，包含系统信息、日志摘要与配置快照，用于问题排查与提交 Bug 报告。
+
+```bash title="生成诊断报告"
+agentctl debug dump --output ./debug-report.tar.gz
+```
+
+---
+
+### agentctl system status
+
+快速查看 AgentOS 的运行状态与资源使用情况。
+
+```bash title="系统状态"
+agentctl system status
+```
+
+---
+
+## 快速参考速查表
+
+以下表格汇总了 `agentctl` 的所有常用命令，方便日常查阅：
+
+| 命令 | 用途 |
+|------|------|
+| `agentctl model list` | 列出所有已安装模型 |
+| `agentctl model pull <name>` | 从仓库下载并安装模型 |
+| `agentctl model serve <name>` | 将模型加载到内存 |
+| `agentctl model stop <name>` | 从内存卸载模型 |
+| `agentctl model remove <name>` | 彻底删除模型文件 |
+| `agentctl task run` | 创建并执行 Agent 任务 |
+| `agentctl task list` | 列出历史任务记录 |
+| `agentctl task status <id>` | 查询任务状态与输出 |
+| `agentctl task cancel <id>` | 终止运行中的任务 |
+| `agentctl task logs <id>` | 实时追踪任务日志 |
+| `agentctl sandbox status` | 查看沙箱配置状态 |
+| `agentctl sandbox reset` | 重置沙箱工作环境 |
+| `agentctl sandbox mount <src> <dst>` | 挂载宿主机目录到沙箱 |
+| `agentctl blueprint apply <file>` | 应用蓝图配置文件 |
+| `agentctl blueprint list` | 列出已安装蓝图 |
+| `agentctl blueprint delete <name>` | 删除指定蓝图 |
+| `agentctl mcp list` | 列出已注册 MCP 服务器 |
+| `agentctl mcp logs <name>` | 查看 MCP 服务器日志 |
+| `agentctl telemetry status` | 查看遥测配置状态 |
+| `agentctl debug dump` | 生成设备诊断报告 |
+| `agentctl system status` | 查看系统资源状态 |

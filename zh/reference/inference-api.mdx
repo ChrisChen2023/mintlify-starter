@@ -1,0 +1,227 @@
+---
+title: "OpenAI 兼容推理 API 使用指南"
+sidebarTitle: "推理 API"
+description: "通过 Agent Computer 本地 /v1/chat/completions 接口，使用任意 OpenAI 兼容客户端调用本地大模型，无需联网。"
+---
+
+Agent Computer 内置 OpenAI 兼容推理 API，任何支持 OpenAI SDK 的应用或工具均可无缝切换到本地推理，无需修改代码结构，只需将 `base_url` 指向本机地址即可。所有推理请求在设备本地完成，数据全程不离开您的网络环境，兼顾性能与隐私。
+
+## 基础信息
+
+| 项目 | 值 |
+|------|----|
+| 基础 URL | `http://agentcomputer.local:11434/v1` |
+| 协议兼容性 | OpenAI API v1 |
+| 认证方式 | 无需认证（本地访问）或 `Authorization: Bearer local` |
+
+---
+
+## POST /v1/chat/completions
+
+对话补全接口，支持多轮对话、系统提示词与流式输出，兼容 OpenAI `gpt-*` 系列客户端的调用方式。
+
+### 请求参数
+
+<ParamField body="model" type="string" required>
+  要调用的本地模型名称，例如 `llama3.2:8b`、`qwen2.5:14b`。可通过 GET /v1/models 查询可用模型列表。
+</ParamField>
+
+<ParamField body="messages" type="array" required>
+  对话消息数组。每条消息包含 `role`（`system`、`user` 或 `assistant`）与 `content`（消息内容）字段。
+</ParamField>
+
+<ParamField body="stream" type="boolean" default="false">
+  是否启用流式输出。设为 `true` 时，响应以 SSE 格式逐 token 推送，适合实时显示场景。
+</ParamField>
+
+<ParamField body="temperature" type="number" default="0.7">
+  采样温度，范围 0.0–2.0。数值越低输出越确定，越高输出越多样。
+</ParamField>
+
+<ParamField body="max_tokens" type="integer">
+  生成内容的最大 token 数量上限。不设置时使用模型默认上下文长度。
+</ParamField>
+
+<ParamField body="top_p" type="number" default="1.0">
+  核采样概率阈值，与 `temperature` 配合使用控制输出多样性。
+</ParamField>
+
+### Python 示例
+
+```python title="chat_completions.py"
+from openai import OpenAI
+
+# 将 base_url 指向本地推理 API，无需联网
+client = OpenAI(
+    base_url="http://agentcomputer.local:11434/v1",
+    api_key="local",  # 本地模式下可填任意字符串
+)
+
+# 发送对话请求
+response = client.chat.completions.create(
+    model="llama3.2:8b",
+    messages=[
+        {"role": "system", "content": "你是一位资深的 Python 开发专家。"},
+        {"role": "user", "content": "请用 Python 实现二分查找算法，并添加注释。"},
+    ],
+    temperature=0.3,
+    max_tokens=1024,
+)
+
+print(response.choices[0].message.content)
+```
+
+### 流式输出示例
+
+```python title="streaming.py"
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://agentcomputer.local:11434/v1",
+    api_key="local",
+)
+
+# 启用流式输出，实时显示生成内容
+stream = client.chat.completions.create(
+    model="llama3.2:8b",
+    messages=[{"role": "user", "content": "详细解释 Transformer 注意力机制的原理。"}],
+    stream=True,
+)
+
+for chunk in stream:
+    if chunk.choices[0].delta.content is not None:
+        print(chunk.choices[0].delta.content, end="", flush=True)
+```
+
+### TypeScript 示例
+
+```typescript title="chat.ts"
+import OpenAI from "openai";
+
+// 配置本地推理端点
+const client = new OpenAI({
+  baseURL: "http://agentcomputer.local:11434/v1",
+  apiKey: "local",
+});
+
+async function chat(userMessage: string): Promise<string> {
+  const response = await client.chat.completions.create({
+    model: "llama3.2:8b",
+    messages: [
+      { role: "system", content: "你是一位专业的技术顾问。" },
+      { role: "user", content: userMessage },
+    ],
+    temperature: 0.5,
+  });
+
+  return response.choices[0].message.content ?? "";
+}
+
+const result = await chat("如何优化 Node.js 应用的内存占用？");
+console.log(result);
+```
+
+---
+
+## POST /v1/completions
+
+文本补全接口（非对话模式），适用于代码生成、文本续写等单轮场景。
+
+<ParamField body="model" type="string" required>
+  本地模型名称。
+</ParamField>
+
+<ParamField body="prompt" type="string" required>
+  输入提示文本，模型将基于此内容续写生成。
+</ParamField>
+
+<ParamField body="max_tokens" type="integer" default="256">
+  续写内容的最大 token 数量。
+</ParamField>
+
+```python title="completions.py"
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://agentcomputer.local:11434/v1",
+    api_key="local",
+)
+
+# 代码补全示例
+response = client.completions.create(
+    model="llama3.2:8b",
+    prompt="def fibonacci(n: int) -> int:\n    # 使用递归实现斐波那契数列\n",
+    max_tokens=200,
+    temperature=0.1,
+)
+
+print(response.choices[0].text)
+```
+
+---
+
+## GET /v1/models
+
+返回当前设备上所有已加载（可用于推理）的模型列表，格式与 OpenAI 模型列表接口完全兼容。
+
+```python title="list_models.py"
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://agentcomputer.local:11434/v1",
+    api_key="local",
+)
+
+# 列出所有可用的本地模型
+models = client.models.list()
+
+for model in models.data:
+    print(f"模型 ID: {model.id}")
+```
+
+```typescript title="list_models.ts"
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://agentcomputer.local:11434/v1",
+  apiKey: "local",
+});
+
+// 获取可用模型列表
+const models = await client.models.list();
+models.data.forEach((model) => {
+  console.log(`模型: ${model.id}`);
+});
+```
+
+```json title="模型列表响应"
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "llama3.2:8b",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "local"
+    },
+    {
+      "id": "qwen2.5:14b",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "local"
+    }
+  ]
+}
+```
+
+---
+
+## 使用注意事项
+
+<Note>
+推理 API 默认监听本地回环接口，局域网内其他设备无法直接访问。如需开放局域网访问，请在 AgentOS 设置中启用「局域网共享模式」，并配置相应的访问控制规则。
+</Note>
+
+<Note>
+同一时刻只有一个模型处于完全加载状态。当请求使用未加载的模型时，系统会自动触发加载流程，首次调用延迟可能增加 10–60 秒，具体取决于模型大小与硬件性能。
+</Note>

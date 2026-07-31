@@ -1,0 +1,130 @@
+---
+title: "AgentOS Architecture: Four-Layer AI Stack Explained"
+sidebarTitle: "Architecture"
+description: "Understand the Agent Computer four-layer architecture: local model core, inference engine, AgentOS orchestration, and the Agent task surface."
+---
+
+Agent Computer is built around a deliberate four-layer architecture where each layer has a single, well-defined responsibility. Rather than bundling everything into one monolithic service, AgentOS separates the model runtime, the inference API, the orchestration engine, and the developer-facing surface into discrete layers. This separation makes the system easier to reason about, easier to extend, and far easier to debug when something goes wrong. This page explains each layer in depth and shows how they connect at runtime.
+
+## Layer Overview
+
+```mermaid
+graph TD
+    A["Layer 4 — Agent Task Surface\nPOST /v1/tasks · AgentOS Dashboard\nPort 8080"] --> B
+    B["Layer 3 — AgentOS Orchestration & MCP Toolchain\nTask Scheduler · MCP Protocol · Sandbox · OTel Traces"] --> C
+    C["Layer 2 — Inference Engine & OpenAI-Compatible API\nllama.cpp / vLLM · POST /v1/chat/completions\nPort 8081"] --> D
+    D["Layer 1 — Local Model Core\nOpen-Weight LLMs on Device GPU/NPU\nQwen · LLaMA · Mistral · DeepSeek"]
+```
+
+<Tip>
+  Think of the layers as concentric rings. User requests enter at Layer 4, travel inward to Layer 1 for inference, and results bubble back outward. No request ever exits the device boundary.
+</Tip>
+
+## Layer 1 — Local Model Core
+
+The innermost layer is the on-device GPU and NPU runtime that loads and executes open-weight language model weights. Agent Computer ships with hardware specifically selected to provide sufficient VRAM and compute throughput for 7B–70B parameter models at practical inference speeds.
+
+**Supported model families:** Qwen 2.5, LLaMA 3, Mistral, Mixtral, DeepSeek, and any model in a compatible format.
+
+**Supported weight formats:**
+- **GGUF** — quantized format used by llama.cpp; supports Q4_K_M, Q5_K_M, Q8_0, and FP16 variants
+- **AWQ** — Activation-Aware Weight Quantization, supported by the vLLM backend for higher throughput
+- **HuggingFace Safetensors** — full-precision weights loaded directly from the local model registry
+
+No data leaves the device at this layer. The model weights are stored on local NVMe storage and mapped into GPU VRAM by the inference engine. There is no network call during inference — not even for token streaming.
+
+<Note>
+  You can add new models to the registry using `agentctl model pull <model-id>` for models hosted on the AgentOS Model Hub, or `agentctl model import --path /path/to/weights` for models you already have on disk.
+</Note>
+
+## Layer 2 — Inference Engine & OpenAI-Compatible API
+
+Layer 2 wraps the model runtime in a production inference engine and exposes it via a standard REST API. AgentOS automatically selects the optimal backend based on the model format and available hardware:
+
+- **llama.cpp backend** — used for GGUF quantized models; optimized for lower VRAM usage and fast cold-start
+- **vLLM backend** — used for AWQ and Safetensors models; provides higher throughput via PagedAttention and continuous batching
+
+Both backends expose identical OpenAI-compatible endpoints on **port 8081**:
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/v1/models` | GET | List loaded models |
+| `/v1/chat/completions` | POST | Chat inference (streaming supported) |
+| `/v1/completions` | POST | Legacy text completion |
+| `/v1/embeddings` | POST | Text embedding vectors |
+
+Because the API surface is OpenAI-compatible, you can use any existing OpenAI client library — Python `openai`, TypeScript `openai`, LangChain, LlamaIndex, or direct HTTP — without modification:
+
+```python
+import openai
+
+client = openai.OpenAI(
+    api_key="local",  # any non-empty string works
+    base_url="http://agentcomputer.local:8081/v1",
+)
+
+response = client.chat.completions.create(
+    model="qwen2.5-7b-instruct",
+    messages=[{"role": "user", "content": "Explain PagedAttention in two sentences."}],
+    stream=True,
+)
+for chunk in response:
+    print(chunk.choices[0].delta.content or "", end="", flush=True)
+```
+
+<Tip>
+  Layer 2 is intentionally independent of Layers 3 and 4. You can use the inference API directly from any HTTP client without going through the AgentOS task system — useful for integrating Agent Computer into existing pipelines that already handle their own orchestration.
+</Tip>
+
+## Layer 3 — AgentOS Orchestration & MCP Toolchain
+
+Layer 3 is where AgentOS adds its core value over a plain inference server. When you submit an agent task, the AgentOS scheduler takes ownership of the request and manages the full agentic loop:
+
+1. **Task planning** — the scheduler sends the initial prompt and available tool schemas to the model via Layer 2.
+2. **Tool dispatch** — when the model emits a tool-call, AgentOS routes it to the appropriate registered MCP server using the [Model Context Protocol](https://modelcontextprotocol.io).
+3. **Context management** — AgentOS maintains the growing conversation context, compresses history if the context window approaches its limit, and handles multi-turn tool result injection automatically.
+4. **Retry and error handling** — failed tool calls are retried with exponential back-off up to a configurable limit before the task is marked as failed.
+5. **Sandbox enforcement** — every tool execution runs inside the hardware + software dual-layer sandbox. The MCP server process is isolated with restricted filesystem, network, and syscall access.
+6. **OpenTelemetry instrumentation** — every span (task start, tool call, model call, tool result, task end) is emitted as an OTel trace. Traces are stored locally and optionally forwarded to an external collector.
+
+AgentOS ships with the following MCP servers pre-installed:
+
+| MCP Server | Description | Default state |
+|---|---|---|
+| `filesystem` | Read/write access to `/workspace` | Disabled |
+| `shell` | Execute shell commands in sandbox | Disabled |
+| `browser` | Headless Chromium web browsing | Disabled |
+| `code-exec` | Run Python/JS code in isolated runtime | Disabled |
+
+All built-in servers are disabled by default and must be explicitly enabled per the principle of least privilege.
+
+## Layer 4 — Agent Task Surface & UI
+
+The outermost layer is the interface through which you interact with the entire stack. It consists of two components:
+
+**Task REST API (port 8080):**
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/v1/tasks` | POST | Create and start a new agent task |
+| `/v1/tasks` | GET | List all tasks with status |
+| `/v1/tasks/{id}` | GET | Get task detail and result |
+| `/v1/tasks/{id}/stream` | GET | Server-Sent Events stream of task output |
+| `/v1/tasks/{id}/trace` | GET | Full OTel trace for the task |
+
+**AgentOS Dashboard (port 8080):** A browser-based web UI built on top of the Task API. Use it to manage models, enable tools, submit tasks interactively, browse task history, and inspect traces — all without writing any code.
+
+## Port and Endpoint Reference
+
+| Layer | Component | Port | Primary endpoint |
+|---|---|---|---|
+| Layer 1 | Model runtime | — | Internal (no direct HTTP) |
+| Layer 2 | Inference engine | 8081 | `POST /v1/chat/completions` |
+| Layer 3 | MCP orchestration | — | Internal IPC over Unix socket |
+| Layer 4 | Task API + Dashboard | 8080 | `POST /v1/tasks` |
+
+<Note>
+  Layers 1 and 3 do not expose public HTTP ports. They communicate with adjacent layers over internal IPC channels. You should only need to reach ports 8080 and 8081 from your development machine.
+</Note>
+
+Now that you understand the full architecture, explore [Blueprint Packaging](/en/guides/blueprint) to learn how to define and reproduce this entire stack configuration as a single YAML file.
